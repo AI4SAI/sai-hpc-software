@@ -49,6 +49,42 @@ NCCL_PROGRESS = '''  // Drain outstanding MPI traffic before entering blocking N
 '''
 
 
+# #6569 correctly guards Libxc GPU support with package capabilities, but
+# option() interprets its quoted "ON OR " default as one false Boolean value.
+# Repair only the reviewed declaration, retaining the package/accelerator
+# guards and explicit user choices. Record the source edit in every image.
+LIBXC_GPU_DEFAULT = '"${Libxc_ENABLE_CUDA} OR ${Libxc_ENABLE_HIP}"'
+LIBXC_GPU_BLOCK = r'''  if(Libxc_ENABLE_CUDA OR Libxc_ENABLE_HIP)
+    cmake_dependent_option(
+      CP2K_ENABLE_LIBXC_GPU "Enable the GPU backend of libxc."
+      "${Libxc_ENABLE_CUDA} OR ${Libxc_ENABLE_HIP}"
+      "CP2K_USE_ACCEL MATCHES \"CUDA|HIP\"" OFF)
+  endif()
+'''
+
+
+def fix_libxc_gpu_default(source, metadata):
+    path = Path(source) / 'CMakeLists.txt'
+    before = path.read_bytes()
+    text = before.decode()
+    applied = LIBXC_GPU_DEFAULT in text
+    if applied:
+        if text.count(LIBXC_GPU_DEFAULT) != 1 or text.count(LIBXC_GPU_BLOCK) != 1:
+            raise ValueError('unrecognized CP2K Libxc GPU default; review package capability guards')
+        text = text.replace(LIBXC_GPU_BLOCK,
+                            LIBXC_GPU_BLOCK.replace(LIBXC_GPU_DEFAULT, 'ON'))
+        path.write_bytes(text.encode())
+    record = dict(applied=applied, source_file='CMakeLists.txt',
+                  upstream='https://github.com/cp2k/cp2k/pull/6569',
+                  before_sha256=hashlib.sha256(before).hexdigest(),
+                  after_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                  repair='Boolean ON default inside the existing Libxc GPU capability guard')
+    metadata = Path(metadata)
+    metadata.mkdir(parents=True, exist_ok=True)
+    (metadata / 'libxc-gpu-default-fix.json').write_text(json.dumps(record, sort_keys=True) + '\n')
+    return record
+
+
 def fix_nccl_progress(source, metadata):
     path = Path(source) / 'src/fm/cp_fm_cusolver.c'
     before = path.read_bytes()
@@ -113,3 +149,4 @@ def fix(source, metadata):
 if __name__ == '__main__':
     print(json.dumps(fix(*sys.argv[1:])))
     print(json.dumps(fix_nccl_progress(*sys.argv[1:])))
+    print(json.dumps(fix_libxc_gpu_default(*sys.argv[1:])))
