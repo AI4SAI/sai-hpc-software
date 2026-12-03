@@ -1,5 +1,6 @@
 """Exercise CP2K's actual launcher shell with real competing shared libraries."""
 import json
+import hashlib
 import os
 from pathlib import Path
 import shlex
@@ -77,6 +78,29 @@ class CP2KRuntimeLoaderTests(unittest.TestCase):
                 result = self.launch('libcp2k_loader_probe.so', initial)
                 self.assertEqual(result['value'], 575)
                 self.assertEqual(result['paths'], [str(self.compat)])
+
+    def test_science_trace_records_library_actually_resolved_after_saved_environment(self):
+        trace = self.root / 'science-trace'
+        trace.mkdir()
+        library = self.compat / 'libmpi.so.40'
+        subprocess.run([shutil.which('cc'), '-shared', '-fPIC', '-x', 'c', '-',
+                        '-Wl,-soname,libmpi.so.40', '-o', str(library)],
+                       input='int loader_value(void) { return 575; }\n', text=True, check=True)
+        consumer = self.root / 'mpi-consumer'
+        subprocess.run([shutil.which('cc'), '-x', 'c', '-', '-L' + str(self.compat),
+                        '-l:libmpi.so.40', '-o', str(consumer)],
+                       input='int loader_value(void); int main(void) { return loader_value() != 575; }\n',
+                       text=True, check=True)
+        # Only relocate the container's trace mount to a local test directory.
+        command = [word.replace('/sai-cp2k-trace', shlex.quote(str(trace))) for word in self.command]
+        env = dict(os.environ, LD_LIBRARY_PATH=str(self.driver),
+                   SAI_CP2K_TRACE_RANK='0', SAI_CP2K_TRACE_GPU='false')
+        subprocess.run([*command, 'bash', str(self.environment_file), str(consumer)],
+                       env=env, text=True, capture_output=True, check=True)
+        self.assertIn(str(library), (trace / 'ldd-0.txt').read_text())
+        expected = f'libmpi.so.40\t{hashlib.sha256(library.read_bytes()).hexdigest()}\t{library}\n'
+        self.assertEqual((trace / 'libraries-0.tsv').read_text(), expected)
+        self.assertFalse((trace / 'gpu-0.csv').exists())
 
 
 if __name__ == '__main__':

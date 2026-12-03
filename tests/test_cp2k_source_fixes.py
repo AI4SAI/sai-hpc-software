@@ -41,6 +41,60 @@ class ELPASetupFixTests(unittest.TestCase):
 
 
 class NCCLProgressFixTests(unittest.TestCase):
+    def test_reviewed_daily_sources_only_change_context_bootstrap_and_are_idempotent(self):
+        layouts = (
+            ('be0de0a7', '8953ed28c2dc261c00e55e8d5a51ff9dc26050de28934ae54fc7f102a1386c23',
+             '8dd2ad5635cdbc4069b499c2fdc69e71eb7e8a012441345104bdedb2deccfaaf'),
+            ('0fa5e2d5', 'a183434c133d66ac29632e24463af26cbbb40961d008c6480311a36c95a73980',
+             'c4825a9a3e81b68b821d141efbf9b61740e94e1136ed019ef3bd61dbd4721996'),
+        )
+        for revision, before_sha, after_sha in layouts:
+            with self.subTest(revision=revision), tempfile.TemporaryDirectory() as folder:
+                original = gzip.decompress((Path(__file__).parent / 'fixtures' /
+                                            f'cp2k_cusolver_{revision}.c.gz').read_bytes())
+                self.assertEqual(hashlib.sha256(original).hexdigest(), before_sha)
+                root = Path(folder)
+                source = root / 'source/src/fm/cp_fm_cusolver.c'
+                source.parent.mkdir(parents=True)
+                source.write_bytes(original)
+                record = fixes.fix_nccl_progress(root / 'source', root / 'metadata')
+                repaired = source.read_bytes()
+                self.assertTrue(record['applied'])
+                self.assertEqual(record['bootstrap_sites'], 1)
+                self.assertEqual(record['after_sha256'], after_sha)
+                progress = fixes.NCCL_PROGRESS.replace('comm);', 'ctx->comm);').encode()
+                self.assertEqual(repaired.count(progress), 1)
+                # Removing exactly the new barrier must recover every original
+                # byte, including #6701's complex generalized upload changes.
+                self.assertEqual(repaired.replace(progress, b''), original)
+                self.assertIn(b'MPI_Bcast(&nccl_id, sizeof(nccl_id), MPI_BYTE, 0, ctx->comm);\n'
+                              + progress + b'  NCCL_CHECK(ncclCommInitRank(', repaired)
+                self.assertLess(repaired.index(b'    return ctx;'), repaired.index(progress))
+                self.assertFalse(fixes.fix_nccl_progress(root / 'source', root / 'metadata')['applied'])
+                self.assertEqual(source.read_bytes(), repaired)
+
+    def test_daily_sources_reject_changed_communicator_or_barrier_at_wrong_location(self):
+        for revision in ('be0de0a7', '0fa5e2d5'):
+            original = gzip.decompress((Path(__file__).parent / 'fixtures' /
+                                        f'cp2k_cusolver_{revision}.c.gz').read_bytes())
+            changes = (
+                original.replace(b'MPI_Comm_dup(comm, &ctx->comm);', b'ctx->comm = comm;'),
+                original.replace(b'    return ctx;', b'    MPI_Barrier(ctx->comm);\n    return ctx;'),
+                original.replace(b'  ncclUniqueId nccl_id;',
+                                 b'  MPI_Barrier(ctx->comm);\n  ncclUniqueId nccl_id;'),
+            )
+            for changed in changes:
+                with self.subTest(revision=revision), tempfile.TemporaryDirectory() as folder:
+                    self.assertNotEqual(changed, original)
+                    root = Path(folder)
+                    source = root / 'source/src/fm/cp_fm_cusolver.c'
+                    source.parent.mkdir(parents=True)
+                    source.write_bytes(changed)
+                    with self.assertRaisesRegex(ValueError, hashlib.sha256(changed).hexdigest()):
+                        fixes.fix_nccl_progress(root / 'source', root / 'metadata')
+                    self.assertEqual(source.read_bytes(), changed)
+                    self.assertFalse((root / 'metadata').exists())
+
     def test_real_release_source_repair_and_repeated_application(self):
         fixture = Path(__file__).parent / 'fixtures/cp2k_cusolver_v2026_2.c.gz'
         original = gzip.decompress(fixture.read_bytes())
