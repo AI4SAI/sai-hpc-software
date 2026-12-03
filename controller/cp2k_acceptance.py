@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Candidate-only CP2K science acceptance on one and two MPI nodes.
 
-The same sealed image executes seven fixed ENERGY_FORCE cases at both sizes.
-Energy/force consistency, actual ELPA execution and rank provenance gate
-publication. Timings are reported without a historical performance baseline.
+The same sealed image executes seven fixed ENERGY_FORCE cases at both sizes,
+plus SL/cuSOLVERMp/direct generalized water64 cases on GPU targets. Energy/force
+consistency, solver dispatch, NCCL bootstrap and rank provenance gate publication.
+Timings are reported without a historical performance baseline.
 """
 import argparse
 from collections import Counter
@@ -61,7 +62,21 @@ CASES = {
     'ch2o-tblite': {'input': fixtures.TBLITE_INPUT, 'parser_case': 'ch2o-tblite'},
     'water64-gpw': {'input': fixtures.water64_input(), 'parser_case': 'water64-gpw'},
     'water64-elpa': {'input': diagonalization_input(True, True), 'parser_case': 'water64-gpw'},
+    'water64-sl': {'input': diagonalization_input(large=True), 'parser_case': 'water64-gpw'},
+    'water64-cusolver': {'input': diagonalization_input(large=True).replace(
+        'PREFERRED_DIAG_LIBRARY SL', 'PREFERRED_DIAG_LIBRARY CUSOLVER'), 'parser_case': 'water64-gpw'},
+    'water64-cusolver-direct': {'input': diagonalization_input(large=True).replace(
+        'PREFERRED_DIAG_LIBRARY SL', 'PREFERRED_DIAG_LIBRARY CUSOLVER\n'
+        '  DIRECT_GENERALIZED_DIAGONALIZATION T'), 'parser_case': 'water64-gpw'},
 }
+GPU_CASES = ('water64-sl', 'water64-cusolver', 'water64-cusolver-direct')
+CUSOLVER_TIMERS = {'water64-cusolver': 'cp_fm_diag_cusolver',
+                   'water64-cusolver-direct': 'cp_fm_general_cusolver'}
+
+
+def case_names(target):
+    allocation = resources(target)
+    return [case for case in CASES if allocation['gpus_per_node'] or case not in GPU_CASES]
 
 
 def parse_science(log, forces, elapsed, case):
@@ -94,9 +109,43 @@ def parse_science(log, forces, elapsed, case):
     if case == 'water64-elpa' and not any(int(value) > 0 for value in re.findall(
             r'^\s*cp_fm_diag_elpa(?:_base)?\s+(\d+)\s+', log, re.M)):
         raise ValueError('ELPA eigensolver path was not executed')
+    dispatch = {}
+    if case in CUSOLVER_TIMERS:
+        timer = CUSOLVER_TIMERS[case]
+        calls = re.findall(r'^\s*' + timer + r'\s+(\d+)\s+', log, re.M)
+        if len(calls) != 1 or int(calls[0]) <= 0:
+            raise ValueError('cuSOLVERMp eigensolver path was not executed: ' + timer)
+        dispatch = dict(cusolver_dispatch=dict(timer=timer, calls=int(calls[0])))
     return dict(energy_ha=fixtures.number(energies[0]),
                 forces_ha_bohr=[[fixtures.number(value) for value in row[3:]] for row in rows],
-                elapsed_seconds=wall, cp2k_seconds=total, dispersion_ha=None)
+                elapsed_seconds=wall, cp2k_seconds=total, dispersion_ha=None, **dispatch)
+
+
+def verify_nccl(log, bindings):
+    """Require completed parent bootstrap on every rank, not child comm splits."""
+    rows = re.findall(
+        r'^([\w.-]+):\d+:\d+\s+\[\d+\] NCCL INFO ncclCommInitRank comm \S+ '
+        r'rank (\d+) nranks (\d+) cudaDev (\d+) nvmlDev (\d+) busId ([0-9a-fA-F]+) '
+        r'commId (\S+) - Init COMPLETE\s*$', log, re.M)
+    groups = {}
+    for host, rank, size, cuda, nvml, bus, communicator in rows:
+        if rank not in bindings or int(size) != len(bindings) or cuda != '0':
+            raise ValueError('NCCL bootstrap rank/device count differs from science request')
+        binding = bindings[rank]
+        # NCCL encodes PCI bus:device.function as a hexadecimal integer.
+        pci = binding['gpu']['pci_bus_id'].split(':', 1)[1]
+        bus_id, device_function = pci.split(':')
+        device, function = device_function.split('.')
+        expected_bus = (int(bus_id, 16) << 12) | (int(device, 16) << 4) | int(function, 16)
+        if host != binding['host'] or int(bus, 16) != expected_bus or nvml != binding['gpu']['index']:
+            raise ValueError('NCCL bootstrap node/GPU differs from rank provenance')
+        group = groups.setdefault(communicator, {})
+        if rank in group:
+            raise ValueError('duplicate NCCL parent bootstrap rank')
+        group[rank] = dict(host=host, cuda_device=int(cuda), nvml_device=int(nvml), bus_id=bus)
+    if not groups or any(set(group) != set(bindings) for group in groups.values()):
+        raise ValueError('NCCL parent bootstrap did not complete on all science ranks')
+    return groups
 
 
 def resources(target):
@@ -125,8 +174,8 @@ def fixture_hashes(case):
             **(DATA_HASHES if case.startswith('water') else {})}
 
 
-def schedule():
-    return [(case, mode) for case in CASES for mode in MODES]
+def schedule(target):
+    return [(case, mode) for case in case_names(target) for mode in MODES]
 
 
 def build_artifact(build_run_id, version, target):
@@ -188,6 +237,7 @@ def render_job(args):
         'module load apptainer/1.4.4 openmpi/5.0.10-nvhpc26.3-gnu-cuda12-auto']
     if allocation['gpus_per_node']:
         lines += ['source /opt/sai_config/mps_mapping.d/' + target['partition'] + '.bash',
+                  'export NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT',
                   '[[ "${MAP_OPT,,}" == ' + q(mpi_mapping(args.target)) + ' ]] || exit 2']
     else:
         lines += ['export MAP_OPT=' + q(mpi_mapping(args.target))]
@@ -223,8 +273,48 @@ def render_job(args):
         '  ( cd "$work"',
         '    /usr/bin/time -f "%e" -o elapsed.txt mpirun -np "$ranks" --host "$selected" --map-by "$MAP_OPT" --report-bindings '
         + q(str(task / 'rank-exec.sh')) + ' -i input.inp > cp2k.log 2>&1', '  )', '}']
-    lines += ['run_one ' + case + ' ' + mode + ' ' + str(MODES[mode]) for case, mode in schedule()]
+    lines += ['run_one ' + case + ' ' + mode + ' ' + str(MODES[mode]) for case, mode in schedule(args.target)]
     return '\n'.join(lines + ['echo CP2K_CANDIDATE_SCIENCE_FINISHED']) + '\n'
+
+
+def runtime_libraries(ldd, hashes, mpi, gpu):
+    if 'not found' in ldd:
+        raise ValueError('science runtime has unresolved libraries')
+    roots = {'libmpi': mpi + '/lib/'}
+    if gpu:
+        roots.update(libcusolverMp='/opt/devtools/nvidia/mp_libs/lib/',
+                     libnccl='/opt/devtools/nvidia/nccl_2.29.3_',
+                     libcudart='/opt/devtools/nvidia/cuda-12.9.1/',
+                     libcuda='/opt/devtools/nvidia/hpc_sdk/Linux_x86_64/26.3/cuda/12.9/compat/')
+    resolved = dict(re.findall(r'^\s*(\S+)\s+=>\s+(/\S+)\s+\(', ldd, re.M))
+    libraries = {}
+    for line in hashes.splitlines():
+        fields = line.split('\t')
+        if len(fields) != 3:
+            raise ValueError('malformed runtime library identity')
+        soname, digest, canonical = fields
+        name = soname.split('.so.')[0]
+        if (name not in roots or name in libraries or
+                not re.fullmatch(r'[0-9a-f]{64}', digest) or
+                not canonical.startswith('/opt/devtools/') or
+                not resolved.get(soname, '').startswith(roots[name])):
+            raise ValueError('science library selection differs from pinned public dependencies')
+        libraries[name] = dict(soname=soname, path=resolved[soname], canonical=canonical, sha256=digest)
+    if libraries.keys() != roots.keys():
+        raise ValueError('science runtime library evidence is incomplete')
+    return libraries
+
+
+def gpu_identity(text, visible):
+    rows = text.strip().splitlines()
+    fields = [field.strip() for field in rows[0].split(',')] if len(rows) == 1 else []
+    if (len(fields) != 5 or not fields[0].isdigit() or
+            not re.fullmatch(r'GPU-[0-9a-fA-F-]+', fields[1]) or
+            not re.fullmatch(r'[0-9a-fA-F]{4,8}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]', fields[2]) or
+            'V100' not in fields[3] or not re.fullmatch(r'\d+(?:\.\d+)+', fields[4]) or
+            visible not in fields[:2]):
+        raise ValueError('science GPU identity differs from the visible V100 allocation')
+    return dict(zip(('index', 'uuid', 'pci_bus_id', 'name', 'driver_version'), fields))
 
 
 def verify_ranks(task, folder, request, hosts, files):
@@ -259,6 +349,11 @@ def verify_ranks(task, folder, request, hosts, files):
         topology, _ = fixtures.rank_topology(read(f'resources/topology-{rank}.tsv'), cpus, allocation)
         bindings[str(rank)] = dict(host=host, local_rank=0, cpus=sorted(cpus),
                                   topology={str(cpu): row for cpu, row in topology.items()}, cuda_visible_devices=gpu)
+        bindings[str(rank)]['libraries'] = runtime_libraries(
+            read(f'ranks/ldd-{rank}.txt'), read(f'ranks/libraries-{rank}.tsv'),
+            mpi, allocation['gpus_per_node'])
+        if allocation['gpus_per_node']:
+            bindings[str(rank)]['gpu'] = gpu_identity(read(f'ranks/gpu-{rank}.csv'), gpu)
         placements[host] += 1
         mpi_roots.add(mpi)
     if placements != Counter({host: 1 for host in hosts}) or len(mpi_roots) != 1:
@@ -317,13 +412,13 @@ def verify_evidence(task, request):
         raise ValueError('science allocated GPU resources changed')
     if 'CP2K_CANDIDATE_SCIENCE_FINISHED' not in read(f'results/slurm-{job}.log'):
         raise ValueError('science completion marker is absent')
-    if read('results/run-order.tsv') != ''.join(f'{case}\t{mode}\n' for case, mode in schedule()):
+    if read('results/run-order.tsv') != ''.join(f'{case}\t{mode}\n' for case, mode in schedule(request['target'])):
         raise ValueError('science case/mode execution order changed')
     folder = 'results/candidate-version'
     version = fixtures.parse_version(read(folder + '/version.log'))
     required_flags = {'omp', 'elpa', 'tblite', 'libdftd4'}
     if allocation['gpus_per_node']:
-        required_flags |= {'offload_cuda', 'dbcsr_acc'}
+        required_flags |= {'offload_cuda', 'dbcsr_acc', 'cusolvermp', 'cusolvermp_nccl'}
     if not required_flags.issubset(version['flags']):
         raise ValueError('candidate lacks required scientific feature flags')
     if not allocation['gpus_per_node'] and {'offload_cuda', 'dbcsr_acc', 'cusolvermp'} & set(version['flags']):
@@ -341,7 +436,7 @@ def verify_evidence(task, request):
             expected_binary.split() != [request['launcher_sha256'], str(launcher)]):
         raise ValueError('science did not execute the pinned candidate launcher')
     samples, placements = {}, {}
-    for case, mode in schedule():
+    for case, mode in schedule(request['target']):
         folder = f'cases/{case}/{mode}'
         for name, expected in fixture_hashes(case).items():
             for relative in (f'fixtures/{case}/{name}', f'{folder}/{name}'):
@@ -359,18 +454,28 @@ def verify_evidence(task, request):
         if proof['mpi_home'] != mpi['mpi_home'] or proof['bindings'] != expected_bindings:
             raise ValueError('science actual CPU/GPU bindings changed between modes/cases')
         placements[f'{case}/{mode}'] = proof
-        samples[f'{case}/{mode}'] = parse_science(read(folder + '/cp2k.log'), read(folder + '/forces.xyz'),
-                                               read(folder + '/elapsed.txt'), case)
-    comparisons = {case: compare_science(samples[case + '/single'], samples[case + '/multi']) for case in CASES}
+        log = read(folder + '/cp2k.log')
+        sample = parse_science(log, read(folder + '/forces.xyz'), read(folder + '/elapsed.txt'), case)
+        if case in CUSOLVER_TIMERS:
+            sample['nccl_bootstrap'] = verify_nccl(log, proof['bindings'])
+        samples[f'{case}/{mode}'] = sample
+    comparisons = {case: compare_science(samples[case + '/single'], samples[case + '/multi'])
+                   for case in case_names(request['target'])}
     solvers = {mode: {case: compare_science(samples['water-gpw/' + mode], samples[case + '/' + mode])
                      for case in ('water-diag', 'water-elpa')} for mode in MODES}
     for mode in MODES:
         solvers[mode]['water64-elpa'] = compare_science(samples['water64-gpw/' + mode],
                                                      samples['water64-elpa/' + mode])
+        if allocation['gpus_per_node']:
+            solvers[mode]['water64-sl'] = compare_science(samples['water64-gpw/' + mode],
+                                                        samples['water64-sl/' + mode])
+            for case in CUSOLVER_TIMERS:
+                solvers[mode][case] = compare_science(samples['water64-sl/single'], samples[case + '/' + mode])
     return dict(schema=1, purpose=PURPOSE, run_id=request['run_id'], job=job, identity=identity,
                 artifact_sha256=request['artifact_sha256'], requested_resources=allocation,
                 allocated_cpus=actual_cpus, modes=MODES, versions={'candidate': version}, mpi=mpi,
-                fixture_revision=FIXTURE_REVISION, input_hashes={case: fixture_hashes(case) for case in CASES},
+                fixture_revision=FIXTURE_REVISION,
+                input_hashes={case: fixture_hashes(case) for case in case_names(request['target'])},
                 energy_tolerance_ha=ENERGY_TOLERANCE_HA, force_tolerance_ha_bohr=FORCE_TOLERANCE_HA_BOHR,
                 samples=samples, comparisons=comparisons, solver_comparisons=solvers, placements=placements,
                 timings={key: {name: value[name] for name in ('elapsed_seconds', 'cp2k_seconds')}
@@ -379,7 +484,7 @@ def verify_evidence(task, request):
                 files=files)
 
 
-def stage_fixtures(task):
+def stage_fixtures(task, target):
     data = {}
     for name, expected in DATA_HASHES.items():
         content = subprocess.check_output(['git', '--git-dir=' + str(ROOT / 'cache/repositories/cp2k'),
@@ -387,10 +492,10 @@ def stage_fixtures(task):
         if hashlib.sha256(content).hexdigest() != expected:
             raise ValueError('pinned science data checksum mismatch: ' + name)
         data[name] = content
-    for case, spec in CASES.items():
+    for case in case_names(target):
         folder = task / 'fixtures' / case
         folder.mkdir(parents=True)
-        (folder / 'input.inp').write_text(spec['input'])
+        (folder / 'input.inp').write_text(CASES[case]['input'])
         for name in fixture_hashes(case).keys() - {'input.inp'}:
             (folder / name).write_bytes(data[name])
 
@@ -413,7 +518,7 @@ def submit(args):
     for name in ('apptainer-runtime', 'apptainer-cache'):
         private_scratch(task / name)
     private_scratch(ROOT / 'runtime' / ('cs-' + hashlib.sha256(str(task).encode()).hexdigest()[:12]))
-    stage_fixtures(task)
+    stage_fixtures(task, args.target)
     identity = manifest['identity']
     request = dict(vars(args), **allocation, schema=1, purpose=PURPOSE, software='cp2k',
                    identity=identity, install_prefix=identity['install_prefix'],

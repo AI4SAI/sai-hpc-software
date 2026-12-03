@@ -33,6 +33,7 @@ export APPTAINER_TMPDIR="$rank_runtime" APPTAINER_CACHEDIR="$rank_runtime/cache"
 cleanup() { rm -rf -- "$rank_runtime" 2>/dev/null || true; rmdir -- "$job_runtime" 2>/dev/null || true; }
 trap cleanup EXIT
 
+trace=
 if [[ -n "${SAI_CP2K_TRACE_DIR:-}" ]]; then
   trace=$(realpath -m -- "$SAI_CP2K_TRACE_DIR")
   [[ "$trace" == "$SAI_SOFTWARE_ROOT/runtime-tests/"* && -d "$trace" && ! -L "$trace" ]] || exit 2
@@ -42,6 +43,10 @@ fi
 
 args=(apptainer exec --cleanenv --no-home --no-mount bind-paths,home,cwd,tmp,hostfs --pwd /work)
 [[ "$gpu" == true ]] && args+=(--nv)
+if [[ -n "${trace:-}" ]]; then
+  args+=(--bind "$trace:/sai-cp2k-trace:rw" --env "SAI_CP2K_TRACE_RANK=$rank"
+         --env "SAI_CP2K_TRACE_GPU=$gpu")
+fi
 for path in /usr /lib /lib64 /opt/devtools; do args+=(--bind "$path:$path:ro"); done
 site_paths=$(python3 "$launcher_control/remote_controller.py" cp2k)
 while IFS= read -r path; do [[ -z "$path" ]] || args+=(--bind "$path:$path:ro"); done <<< "$site_paths"
@@ -56,5 +61,30 @@ while IFS= read -r name; do
   esac
 done < <(compgen -e)
 "${args[@]}" "$image" /usr/bin/bash --noprofile --norc -c \
-  'driver=${LD_LIBRARY_PATH:-}; source "$1"; export LD_LIBRARY_PATH="${LD_LIBRARY_PATH}${driver:+:$driver}"; exec "$2" "${@:3}"' \
+  'set -eo pipefail
+   driver=${LD_LIBRARY_PATH:-}; source "$1"
+   export LD_LIBRARY_PATH="${LD_LIBRARY_PATH}${driver:+:$driver}"
+   if [[ -n "${SAI_CP2K_TRACE_RANK:-}" ]]; then
+     trace=/sai-cp2k-trace
+     rank=$SAI_CP2K_TRACE_RANK
+     LC_ALL=C ldd "$2" > "$trace/ldd-$rank.txt"
+     : > "$trace/libraries-$rank.tsv"
+     while IFS= read -r line; do
+       [[ "$line" == *" => "* ]] || continue
+       soname=${line%% => *}; soname=${soname//[[:space:]]/}
+       library=${line#* => }; library=${library% (*}
+       case "$soname" in
+         libmpi.so.*|libcusolverMp.so.*|libnccl.so.*|libcudart.so.*|libcuda.so.*)
+           digest=$(sha256sum -- "$library")
+           printf "%s\t%s\t%s\n" "$soname" "${digest%% *}" "$(readlink -f -- "$library")" \
+             >> "$trace/libraries-$rank.tsv" ;;
+       esac
+     done < "$trace/ldd-$rank.txt"
+     if [[ "$SAI_CP2K_TRACE_GPU" == true ]]; then
+       nvidia-smi --id="${CUDA_VISIBLE_DEVICES:?}" \
+         --query-gpu=index,uuid,pci.bus_id,name,driver_version --format=csv,noheader \
+         > "$trace/gpu-$rank.csv"
+     fi
+   fi
+   exec "$2" "${@:3}"' \
   bash "$prefix/share/sai/runtime-env.sh" "$prefix/bin/cp2k.psmp" "$@"

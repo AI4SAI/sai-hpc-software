@@ -26,9 +26,19 @@ ELEMENTS = {
     "ch2o-tblite": ["O", "C", "H", "H"],
     "water64-gpw": ["O", "H", "H"] * 64,
     "water64-elpa": ["O", "H", "H"] * 64,
+    "water64-sl": ["O", "H", "H"] * 64,
+    "water64-cusolver": ["O", "H", "H"] * 64,
+    "water64-cusolver-direct": ["O", "H", "H"] * 64,
 }
 TARGETS = ("dsprhbm", "4v100-avx512", "8v100v0-avx512", "16v100-avx2")
 MPI_HOME = "/opt/devtools/openmpi/5.0.10-nvhpc26.3-gnu-cuda12-avx512"
+LIBRARIES = {
+    'libmpi.so.40': MPI_HOME + '/lib/libmpi.so.40',
+    'libcusolverMp.so.0': '/opt/devtools/nvidia/mp_libs/lib/libcusolverMp.so.0',
+    'libnccl.so.2': '/opt/devtools/nvidia/nccl_2.29.3_cuda12.9_sai_v2.29.3-1-sai.2/lib/libnccl.so.2',
+    'libcudart.so.12': '/opt/devtools/nvidia/cuda-12.9.1/lib64/libcudart.so.12',
+    'libcuda.so.1': '/opt/devtools/nvidia/hpc_sdk/Linux_x86_64/26.3/cuda/12.9/compat/libcuda.so.1',
+}
 
 
 def identity(target="4v100-avx512", **changes):
@@ -48,7 +58,7 @@ def request(target="4v100-avx512"):
                 launcher=str(acceptance.CONTROL / "cp2k"), minutes=60)
 
 
-def science(case, energy=None):
+def science(case, energy=None, ranks=1):
     # Independent upstream TBLITE reference; water values are synthetic and
     # exercise consistency checks, not a claim about an absolute GPW energy.
     if energy is None:
@@ -60,6 +70,12 @@ def science(case, energy=None):
         log += "Dispersion energy: -0.0023\n"
     if case.endswith("-elpa"):
         log += " cp_fm_diag_elpa 1 1.0 0.1 0.1 0.2 0.3\n"
+    if 'cusolver' in case:
+        timer = 'cp_fm_general_cusolver' if case.endswith('-direct') else 'cp_fm_diag_cusolver'
+        log += f" {timer} 24 8.0 1.0 1.0 2.0 2.0\n"
+        log += ''.join(f'node{rank+1}:100:100 [0] NCCL INFO ncclCommInitRank comm 0x12 '
+                       f'rank {rank} nranks {ranks} cudaDev 0 nvmlDev 0 busId 1a000 '
+                       'commId 0xbeef - Init COMPLETE\n' for rank in range(ranks))
     forces = "ATOMIC FORCES in [a.u.]\n" + "".join(
         f" {index} 1 {element} 0.000001 0.000002 0.000003\n"
         for index, element in enumerate(ELEMENTS[case], 1))
@@ -126,7 +142,7 @@ class AcceptanceTests(unittest.TestCase):
                 self.assertNotIn("baseline", script.lower())
                 self.assertNotIn("cp2k/2025.1", script)
                 self.assertNotIn("cp2k/2026.1", script)
-                for case in ELEMENTS:
+                for case in acceptance.case_names(target):
                     self.assertIn(f"run_one {case} single 1", script)
                     self.assertIn(f"run_one {case} multi 2", script)
                 self.assertIn('module purge\n', script)
@@ -134,8 +150,13 @@ class AcceptanceTests(unittest.TestCase):
                 if target == "dsprhbm":
                     self.assertIn("#SBATCH --cpus-per-task=2", script)
                     self.assertNotIn("#SBATCH --gpus-per-node", script)
+                    self.assertNotIn('NCCL_DEBUG', script)
+                    self.assertNotIn('run_one water64-cusolver', script)
+                    self.assertEqual(len(acceptance.schedule(target)), 14)
                 else:
                     self.assertIn("#SBATCH --gpus-per-node=1", script)
+                    self.assertIn('export NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT', script)
+                    self.assertEqual(len(acceptance.schedule(target)), 20)
 
     def test_job_rejects_relabelled_artifact_identity(self):
         good = request()
@@ -151,7 +172,7 @@ class AcceptanceTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 acceptance.render_job(argparse.Namespace(**dict(good, **change)))
 
-    def test_science_accepts_all_seven_cases_and_keeps_energy_force_evidence(self):
+    def test_science_accepts_all_cases_and_keeps_energy_force_evidence(self):
         for case in ELEMENTS:
             with self.subTest(case=case):
                 parsed = acceptance.parse_science(*science(case), case)
@@ -193,6 +214,23 @@ class AcceptanceTests(unittest.TestCase):
             acceptance.parse_science(log.replace("cp_fm_diag_elpa", "cp_fm_diag_elpa_base"),
                                      forces, elapsed, case)
 
+    def test_cusolver_requires_the_selected_standard_or_direct_dispatch(self):
+        for case, timer in (('water64-cusolver', 'cp_fm_diag_cusolver'),
+                            ('water64-cusolver-direct', 'cp_fm_general_cusolver')):
+            text = acceptance.CASES[case]['input']
+            self.assertIn('PREFERRED_DIAG_LIBRARY CUSOLVER', text)
+            self.assertNotIn('&OT', text)
+            self.assertEqual('DIRECT_GENERALIZED_DIAGONALIZATION T' in text, case.endswith('-direct'))
+            log, forces, elapsed = science(case)
+            self.assertEqual(acceptance.parse_science(log, forces, elapsed, case)['cusolver_dispatch'],
+                             dict(timer=timer, calls=24))
+            for changed in (log.replace(timer, 'cp_fm_diag_elpa'),
+                            log.replace(timer + ' 24', timer + ' 0'),
+                            log.replace(timer, 'cp_fm_diag_cusolver' if case.endswith('-direct') else
+                                        'cp_fm_general_cusolver')):
+                with self.subTest(case=case), self.assertRaisesRegex(ValueError, 'cuSOLVERMp'):
+                    acceptance.parse_science(changed, forces, elapsed, case)
+
     def test_large_science_case_reports_short_timings_without_performance_gate(self):
         for case in ("water64-gpw", "water64-elpa"):
             log, forces, _ = science(case)
@@ -229,9 +267,9 @@ class AcceptanceTests(unittest.TestCase):
 
 class EvidenceTests(unittest.TestCase):
     def setUp(self):
-        parent = ROOT / ".test-work"
-        parent.mkdir(exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(dir=parent)
+        # Evidence validation traverses thousands of real Unix files; avoid
+        # DrvFS just as the publication gate tests do.
+        temporary = tempfile.TemporaryDirectory(prefix='cp2k-science-', dir='/tmp')
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.control = self.root / "controller"
@@ -297,7 +335,7 @@ class EvidenceTests(unittest.TestCase):
                 self.write(folder + "/map.txt", "ppr:1:node:pe=4\n")
                 for name, content in data.items():
                     self.write(folder + "/" + name, content)
-                for name, content in zip(("cp2k.log", "forces.xyz", "elapsed.txt"), science(case)):
+                for name, content in zip(("cp2k.log", "forces.xyz", "elapsed.txt"), science(case, ranks=ranks)):
                     self.write(folder + "/" + name, content)
 
     def write(self, relative, content):
@@ -318,16 +356,69 @@ class EvidenceTests(unittest.TestCase):
             self.write(f"{folder}/resources/rank-{rank}.tsv",
                        f"node{rank+1}\t{rank}\t0\t1\t0-3,16-19\t0\t123\n")
             self.write(f"{folder}/resources/topology-{rank}.tsv", topology)
+            self.write(f'{folder}/ranks/ldd-{rank}.txt', ''.join(
+                f'\t{name} => {path} (0x1234)\n' for name, path in LIBRARIES.items()))
+            self.write(f'{folder}/ranks/libraries-{rank}.tsv', ''.join(
+                f'{name}\t{"b" * 64}\t{path}\n' for name, path in LIBRARIES.items()))
+            self.write(f'{folder}/ranks/gpu-{rank}.csv',
+                       f'0, GPU-00000000-0000-0000-0000-{rank:012d}, 00000000:1A:00.0, '
+                       'Tesla V100-SXM2-32GB, 535.183.06\n')
 
     def test_complete_candidate_evidence_covers_single_and_multi_node_science(self):
         proof = acceptance.verify_evidence(self.task, self.request)
         self.assertEqual(proof["identity"], self.identity)
         self.assertEqual(proof["artifact_sha256"], self.request["artifact_sha256"])
         self.assertEqual(proof["job"], "123")
-        self.assertEqual(len(proof["samples"]), 14)
+        self.assertEqual(len(proof["samples"]), 20)
         self.assertEqual(set(proof["comparisons"]), set(ELEMENTS))
         self.assertEqual(set(proof["solver_comparisons"]), {"single", "multi"})
         self.assertNotIn("baseline_module", proof)
+        for case in ('water64-cusolver', 'water64-cusolver-direct'):
+            self.assertIn(case, proof['solver_comparisons']['multi'])
+            self.assertEqual(set(proof['samples'][case + '/multi']['nccl_bootstrap']['0xbeef']), {'0', '1'})
+
+    def test_gpu_science_fails_on_solver_bootstrap_numerical_or_identity_regression(self):
+        for case in ('water64-cusolver', 'water64-cusolver-direct'):
+            folder = f'cases/{case}/multi'
+            original_log = (self.task / folder / 'cp2k.log').read_text()
+            changes = [
+                (folder + '/cp2k.log', original_log.replace('Init COMPLETE', 'Init START')),
+                (folder + '/cp2k.log', original_log.replace('ncclCommInitRank', 'ncclCommSplit')),
+                (folder + '/cp2k.log', original_log.replace('rank 1 nranks 2', 'rank 0 nranks 2')),
+                (folder + '/cp2k.log', original_log.replace('nranks 2', 'nranks 1')),
+                (folder + '/cp2k.log', original_log.replace('node2:', 'othernode:')),
+                (folder + '/cp2k.log', original_log.replace('busId 1a000', 'busId 1b000')),
+                (folder + '/cp2k.log', original_log.replace('nvmlDev 0', 'nvmlDev 1')),
+                (folder + '/cp2k.log', science(case, energy=-34.4, ranks=2)[0]),
+                (folder + '/forces.xyz', science(case)[1].replace('0.000001', '0.001')),
+                (folder + '/ranks/gpu-1.csv', '0, GPU-111, 0000:1A:00.0, NVIDIA A100, 535.183.06\n'),
+                (folder + '/ranks/ldd-1.txt', '\tlibnccl.so.2 => not found\n'),
+                (folder + '/ranks/libraries-1.tsv', ''),
+            ]
+            hashes = (self.task / folder / 'ranks/libraries-1.tsv').read_text()
+            changes.append((folder + '/ranks/libraries-1.tsv', hashes.replace('b' * 64, 'c' * 64)))
+            for relative, content in changes:
+                path = self.task / relative
+                original = path.read_text()
+                with self.subTest(case=case, relative=relative, content=content[:120]):
+                    path.write_text(content)
+                    try:
+                        with self.assertRaises(ValueError):
+                            acceptance.verify_evidence(self.task, self.request)
+                    finally:
+                        path.write_text(original)
+
+    def test_default_elpa_only_gpu_evidence_cannot_satisfy_daily_science(self):
+        path = self.task / 'results/run-order.tsv'
+        path.write_text(''.join(f'{case}\t{mode}\n' for case, mode in acceptance.schedule('dsprhbm')))
+        with self.assertRaisesRegex(ValueError, 'execution order'):
+            acceptance.verify_evidence(self.task, self.request)
+
+    def test_missing_cusolvermp_feature_flag_fails(self):
+        path = self.task / 'results/candidate-version/version.log'
+        path.write_text(path.read_text().replace('cusolvermp_nccl', ''))
+        with self.assertRaisesRegex(ValueError, 'feature flags'):
+            acceptance.verify_evidence(self.task, self.request)
 
     def test_mutated_science_input_rank_or_launcher_invalidates_proof(self):
         mutations = {
