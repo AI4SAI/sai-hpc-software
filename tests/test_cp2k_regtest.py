@@ -23,7 +23,13 @@ import software_controller as controller
 def upstream_fixture():
     # Deliberately small source tree. Real upstream execution is validated by
     # the cluster trial; these fixtures test the gate's rejection paths offline.
-    source = {f'tests/{name}': b'# upstream harness\n' for name in suite.HARNESS}
+    source = {
+        'tests/do_regtest.py': b'from matchers import run_matcher\n',
+        'tests/matchers.py': b'from matcher_classes import Matcher\n',
+        'tests/matcher_classes.py': b'# upstream matcher implementation\n',
+        'tests/SLOW_TESTS_SUPPRESSIONS': b'',
+        'tests/HUGE_TESTS_SUPPRESSIONS': b'',
+    }
     source['tests/QS/sample_xyz/SI_8.xyz'] = b'1\nSi fixture\nSi 0 0 0\n'
     for directory, inputs in suite.CASES.items():
         specs = []

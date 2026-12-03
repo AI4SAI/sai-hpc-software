@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Prepare upstream inputs as data; execute the upstream harness only in the SIF."""
 import argparse
+import ast
 import csv
 import difflib
 import hashlib
@@ -32,8 +33,7 @@ CASES = {
     'regtest-elpa-qr': {'si128-elpa.inp': 'cp_fm_diag_cusolver',
         'si128-elpa-qr.inp': 'cp_fm_diag_cusolver'},
 }
-HARNESS = ('do_regtest.py', 'matchers.py', 'matcher_classes.py',
-           'SLOW_TESTS_SUPPRESSIONS', 'HUGE_TESTS_SUPPRESSIONS')
+HARNESS = ('do_regtest.py', 'SLOW_TESTS_SUPPRESSIONS', 'HUGE_TESTS_SUPPRESSIONS')
 MATCHERS = {'E_total': ('Total energy:', 3),
             'M011': ('ENERGY| Total FORCE_EVAL', 9), 'M095': ('Fermi energy:', 3)}
 TIMER = re.compile(r'^\s*(cp_(?:fm_diag|fm_general|cfm_general)_cusolver)\s+(\d+)\s+', re.M)
@@ -66,6 +66,51 @@ def specs(text):
     return result
 
 
+def harness_sources(read_source):
+    """Follow the frozen harness's local imports and sibling data, without running it.
+
+    Older revisions import matchers.py; newer ones load matchers.toml and import
+    matcher_classes.py directly. Follow transitive helpers as well. The tester's
+    Python 3.11+ runtime supplies tomllib and typing, so the upstream compatibility
+    fallbacks do not require pip, toml or typing_extensions installations.
+    """
+    if sys.version_info < (3, 11):
+        raise RuntimeError('the regression tester requires Python 3.11 or newer')
+    pending, files = list(HARNESS), {}
+    while pending:
+        name = pending.pop(0)
+        if name in files:
+            continue
+        data = read_source('tests/' + name)  # Missing dependencies must fail setup.
+        files[name] = data
+        if not name.endswith('.py'):
+            continue
+        for node in ast.walk(ast.parse(data, filename=name)):
+            modules = []
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    raise ValueError('unsupported relative harness import in ' + name)
+                modules = [node.module]
+            for module in modules:
+                if module.split('.')[0] in sys.stdlib_module_names | {'pip', 'toml', 'typing_extensions'}:
+                    continue
+                if not re.fullmatch(r'[A-Za-z_]\w*', module):
+                    raise ValueError('unsupported harness package import: ' + module)
+                pending.append(module + '.py')
+            # Upstream loads its matcher table via Path(__file__).with_name(...).
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == 'with_name' and len(node.args) == 1
+                    and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)):
+                sibling = node.args[0].value
+                if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]*', sibling):
+                    raise ValueError('unsupported harness sibling data: ' + sibling)
+                pending.append(sibling)
+    return files
+
+
 def prepare(read_source, destination=None):
     """read_source reads this candidate's Git tree, never a moving branch name."""
     destination = Path(destination) if destination is not None else None
@@ -83,8 +128,10 @@ def prepare(read_source, destination=None):
         write('upstream/tests/' + relative, data)
         return data
 
-    for name in (*HARNESS, 'QS/sample_xyz/SI_8.xyz'):
-        write('tests/' + name, upstream(name))
+    for name, data in harness_sources(read_source).items():
+        write('upstream/tests/' + name, data)
+        write('tests/' + name, data)
+    write('tests/QS/sample_xyz/SI_8.xyz', upstream('QS/sample_xyz/SI_8.xyz'))
     write('tests/TEST_DIRS', ''.join(f'QS/{d} cusolvermp\n' for d in CASES).encode())
     for directory, inputs in CASES.items():
         original_specs = specs(upstream(f'QS/{directory}/TEST_FILES.toml').decode())
@@ -229,6 +276,10 @@ def run(task, mpirun):
     try:
         if not os.environ.get('APPTAINER_CONTAINER') or not Path('/.singularity.d').is_dir():
             raise ValueError('the regression harness must execute inside the candidate SIF')
+        (task / 'results/harness-runtime.json').write_text(json.dumps(dict(
+            executable=sys.executable, python=sys.version, toml_module=tomllib.__file__)) + '\n')
+        if sys.version_info < (3, 11):
+            raise ValueError('the regression tester requires Python 3.11 or newer')
         if json.loads((prefix / 'share/sai/release-identity.json').read_text()) != request['identity']:
             raise ValueError('container installation differs from candidate identity')
         version = subprocess.check_output([str(binary), '--version'], text=True, stderr=subprocess.STDOUT)
