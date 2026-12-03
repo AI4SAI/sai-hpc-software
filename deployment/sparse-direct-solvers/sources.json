@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "packages": {
+    "mumps": {
+      "version": "5.9.2",
+      "filename": "MUMPS_5.9.2.tar.gz",
+      "url": "https://mumps-solver.org/MUMPS_5.9.2.tar.gz",
+      "sha256": "652d28a91c7ff886b4a5ea122df4e5d014bdb2eba0545e581be4d8fa50c0ff19"
+    },
+    "cudss": {
+      "version": "1.0.0.35",
+      "cuda_major": 13,
+      "filename": "libcudss-linux-x86_64-1.0.0.35_cuda13-archive.tar.xz",
+      "url": "https://developer.download.nvidia.com/compute/cudss/redist/libcudss/linux-x86_64/libcudss-linux-x86_64-1.0.0.35_cuda13-archive.tar.xz",
+      "sha256": "0a155540d7b90d42105d38886fa630f1ec91d7b05580a28bd1fa04fa16e19ffe"
+    },
+    "pypardiso": {
+      "version": "0.4.7",
+      "filename": "pypardiso-0.4.7-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/d9/11/80f3b55f77309b1993e68776778510f46195252b5393b967f67d28dbb6b6/pypardiso-0.4.7-py3-none-any.whl",
+      "sha256": "157b2d188d884b4bf2cd90a0cb3efae513b8b6215c29ebb4659e9cc38610c839"
+    }
+  }
+}
