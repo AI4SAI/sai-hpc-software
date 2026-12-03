@@ -20,7 +20,7 @@ class SolverInstallerTests(unittest.TestCase):
         spec.loader.exec_module(self.module)
         m = self.module
         m.CUDA_PREFIX, m.MKL_PREFIX = self.root / 'cuda', self.root / 'mkl'
-        for name in ('libcudart.so.13', 'libcublas.so.13', 'libnvrtc.so.13', 'libnvrtc-builtins.so.13'):
+        for name in ('libcudart.so.12', 'libcublas.so.12', 'libnvrtc.so.12', 'libnvrtc-builtins.so.12.9'):
             path = m.CUDA_PREFIX / 'lib64' / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b'dependency fixture')

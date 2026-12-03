@@ -12,15 +12,15 @@ import stat
 import tempfile
 
 PACKAGE = Path(__file__).resolve().parent
-CUDA_PREFIX = Path('/opt/devtools/nvidia/cuda-13.1.1')
+CUDA_PREFIX = Path('/opt/devtools/nvidia/cuda-12.9.1')
 MKL_PREFIX = Path('/opt/devtools/intel/oneapi/mkl/2024.2')
 PREFIXES = {
-    'cudss': Path('/opt/devtools/nvidia/cudss/1.0.0.35/cuda13'),
+    'cudss': Path('/opt/devtools/nvidia/cudss/1.0.0.35/cuda12'),
     'pypardiso': MKL_PREFIX / 'python/pypardiso-0.4.7',
     'mumps': Path('/opt/apps/MUMPS/5.9.2'),
 }
 MODULES = {
-    'cudss': Path('/opt/modules/modulefiles/devtools/cuda/13.1.1'),
+    'cudss': Path('/opt/modules/modulefiles/devtools/cuda/12.9.1'),
     'pypardiso': Path('/opt/modules/modulefiles/devtools/intel/mkl/2024.2'),
     'mumps': Path('/opt/modules/modulefiles/apps/MUMPS/5.9.2'),
 }
@@ -89,6 +89,7 @@ def module_text(component):
     if component == 'cudss':
         return (f'setenv CUDSS_DIR {{{root}}}\n'
                 f'setenv CUDSS_LIBRARY {{{root}/lib/libcudss.so.1}}\n'
+                f'setenv CUDSS_THREADING_LIB {{{root}/lib/libcudss_mtlayer_gomp.so.1}}\n'
                 f'setenv CUDSS_THREADING_LAYER {{{root}/lib/libcudss_mtlayer_gomp.so.1}}\n'
                 f'prepend-path CPATH {{{root}/include}}\n'
                 f'prepend-path LIBRARY_PATH {{{root}/lib}}\n'
@@ -146,11 +147,11 @@ def preflight(package, installed=False):
             or set(release.get('files', {})) != set(PREFIXES)):
         raise ValueError('Release sources, schema or installation prefixes do not match.')
     dependencies = [CUDA_PREFIX / 'lib64' / name for name in
-                    ('libcudart.so.13', 'libcublas.so.13', 'libnvrtc.so.13')]
+                    ('libcudart.so.12', 'libcublas.so.12', 'libnvrtc.so.12')]
     dependencies.append(MKL_PREFIX / 'lib/libmkl_rt.so.2')
     if any(not path.is_file() for path in dependencies) or not any(
             path.is_file() for path in (CUDA_PREFIX / 'lib64').glob('libnvrtc-builtins.so*')):
-        raise ValueError('Required CUDA 13 or oneMKL runtime files are missing.')
+        raise ValueError('Required CUDA 12 or oneMKL runtime files are missing.')
     for component, destination in PREFIXES.items():
         directories(destination)
         expected = release['files'][component]

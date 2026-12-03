@@ -9,10 +9,10 @@
     },
     "cudss": {
       "version": "1.0.0.35",
-      "cuda_major": 13,
-      "filename": "libcudss-linux-x86_64-1.0.0.35_cuda13-archive.tar.xz",
-      "url": "https://developer.download.nvidia.com/compute/cudss/redist/libcudss/linux-x86_64/libcudss-linux-x86_64-1.0.0.35_cuda13-archive.tar.xz",
-      "sha256": "0a155540d7b90d42105d38886fa630f1ec91d7b05580a28bd1fa04fa16e19ffe"
+      "cuda_major": 12,
+      "filename": "libcudss-linux-x86_64-1.0.0.35_cuda12-archive.tar.xz",
+      "url": "https://developer.download.nvidia.com/compute/cudss/redist/libcudss/linux-x86_64/libcudss-linux-x86_64-1.0.0.35_cuda12-archive.tar.xz",
+      "sha256": "b8c882c3ebc8b319886f5a06e74311c5eea09846925ba5a19892de4921201746"
     },
     "pypardiso": {
       "version": "0.4.7",
