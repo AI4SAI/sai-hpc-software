@@ -252,6 +252,17 @@ def first_frame(path):
     return "\n".join(lines[:int(lines[0]) + 2]) + "\n"
 
 
+def model_dimensions(model_path):
+    model = model_path.read_text()
+    dimensions = {}
+    for field in ("basis_size", "l_max"):
+        match = re.search(rf"^{field}[ \t]+([0-9]+(?:[ \t]+[0-9]+)*)[ \t]*$", model, re.M)
+        if not match:
+            raise ValueError("missing NEP model dimensions: " + field)
+        dimensions[field] = match[1]
+    return dimensions
+
+
 def prepare(source, destination):
     """Keep parity fixtures stable; train/JIT/GNEP use the resolved source.
 
@@ -285,6 +296,9 @@ def prepare(source, destination):
         shutil.copytree(prediction, modern, ignore=shutil.ignore_patterns('nep.txt'))
         subprocess.run([sys.executable, str(source / 'potentials/nep/nep_model_converter.py'),
                         str(prediction / 'nep.txt'), str(modern / 'nep.txt')], check=True)
+        with (modern / 'nep.in').open('a') as config:
+            for field, value in model_dimensions(modern / 'nep.txt').items():
+                config.write(f"{field} {value}\n")
     # The MD reader now also requires the new format. Preserve the legacy
     # potential for the site baseline and convert only the candidate input.
     # Detect the actual dispatch interface, not the advertised version string.
@@ -299,14 +313,7 @@ def prepare(source, destination):
     (training / "train.xyz").write_text(first_frame(source / "examples/nep_train/train.xyz"))
     # The upstream restart has exactly the descriptor dimensions of its
     # accompanying potential, including optional higher-order invariants.
-    model = (training / "nep.txt").read_text()
-    dimensions = {}
-    for field in ("basis_size", "l_max"):
-        match = re.search(rf"^{field}[ \t]+([0-9]+(?:[ \t]+[0-9]+)*)[ \t]*$", model, re.M)
-        if not match:
-            raise ValueError("missing NEP model dimensions: " + field)
-        dimensions[field] = match[1]
-    (training / "nep.in").write_text(TRAIN_CONFIG.format(**dimensions))
+    (training / "nep.in").write_text(TRAIN_CONFIG.format(**model_dimensions(training / "nep.txt")))
     gradient = destination / "gnep"
     gradient.mkdir()
     shutil.copyfile(source / "tests_pytest/fixtures/training/train.xyz", gradient / "train.xyz")
