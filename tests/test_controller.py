@@ -189,7 +189,8 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("#SBATCH --cpus-per-task=2", script)
         self.assertNotIn("#SBATCH --gpus-per-node", script)
         self.assertNotIn("nvidia-smi", script)
-        self.assertIn('srun --mpi=none --cpu-bind=cores', script)
+        self.assertLess(script.index('export SLURM_EXPORT_ENV=ALL'),
+                        script.index('srun --mpi=none --cpu-bind=cores'))
         self.assertIn('mask=$(hwloc-bind --get)', script)
         self.assertIn('cores=$(hwloc-calc --intersect core "$mask")', script)
         self.assertIn('"$SLURM_PROCID" "$(hostname -s)" "$cores"', script)
