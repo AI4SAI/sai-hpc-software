@@ -21,6 +21,7 @@ from source_cache import checksum
 from delivery_layout import artifact_path, load_artifact
 from release_contract import validate_identity
 from abacus_features import elpa_root
+from runtime_controller import CPU_RANKFILE
 
 ROOT = Path(os.environ.get("SAI_SOFTWARE_ROOT", Path.home() / "sai-hpc-software")).resolve()
 CONTROL = Path(__file__).resolve()
@@ -158,7 +159,7 @@ def render_job(r, task):
     memory = '32G' if r.get('packaged_case') in ('pw', 'hse', 'deepks') else '100G'
     resource = (["#SBATCH --cpus-per-task=2", "#SBATCH --mem=" + memory] if cpu else
                 ["#SBATCH --gpus-per-node=1"])
-    mapping = (f"export MAP_OPT=ppr:{r['ranks_per_node']}:node:pe={r['threads']}" if cpu else
+    mapping = ('export MAP_OPT="rankfile:file=$TMPDIR/cpu.rankfile"' if cpu else
                f"source /opt/sai_config/mps_mapping.d/{target['partition']}.bash")
     # One GPU rank per node inherits the Slurm cpuset. Explicit PRTE core
     # binding can choose cores outside that cpuset on the second 4V100 node.
@@ -199,6 +200,7 @@ def render_job(r, task):
              f"python3 {q(CONTROL)} _materialize {q(r['run_id'])}",
              "export SLURM_EXPORT_ENV=ALL OMPI_MCA_plm_slurm_args=--external-launcher",
              "export PRTE_MCA_plm_slurm_args=--external-launcher",
+             *([CPU_RANKFILE] if cpu else []),
              "run_one() (", "set -euo pipefail", 'arm=$1; id=$2',
              'work="$PWD/runs/$id"', 'mkdir -p "$work/ranks"', 'cp -a input/. "$work/"',
              'export SAI_ABACUS_TRACE_DIR="$work/ranks"', 'cd "$work"',
@@ -398,15 +400,17 @@ def check_affinity(traces, rank_hosts, request):
         env = trace.get("environment", {})
         map_opt = env.get("MAP_OPT")
         mapping = re.fullmatch(r"ppr:(\d+):node:pe=(\d+)", map_opt) if isinstance(map_opt, str) else None
+        rankfile = (request["target"] == "dsprhbm" and
+                    map_opt == "rankfile:file=" + str(task_dir(request["run_id"]) / "mpi-runtime/cpu.rankfile"))
         if (type(trace.get("schema")) is not int or trace["schema"] != 1 or
                 type(trace.get("rank")) is not int or trace["rank"] != rank or
                 trace.get("hostname") != host or type(local) is not int or
                 not 0 <= local < request["ranks_per_node"] or
-                not mapping or int(mapping[1]) != request["ranks_per_node"] or
+                (not rankfile and (not mapping or int(mapping[1]) != request["ranks_per_node"])) or
                 env.get("OMP_NUM_THREADS") != str(request["threads"]) or
                 env.get("OMP_PROC_BIND") != "true" or env.get("OMP_PLACES") != "cores"):
             raise ValueError("rank affinity identity, mapping or OpenMP environment mismatch")
-        pe = int(mapping[2])
+        pe = request["threads"] if rankfile else int(mapping[2])
         if pe < request["threads"] or (request["target"] == "dsprhbm" and pe != request["threads"]):
             raise ValueError("rank affinity mapping has an invalid physical core count")
         if (not isinstance(cpus, list) or not cpus or

@@ -21,6 +21,16 @@ CONTROL = Path(__file__).resolve().parent
 MAPPING_ROOT = Path("/opt/sai_config/mps_mapping.d")
 RUNTIME_TARGETS = {"dsprhbm", "4v100-avx512", "16v100-avx2", "8v100v0-avx512"}
 
+# PPR mapping can reject Slurm's allocated core pairs if a pair spans packages.
+# hwloc's logical core indices use the allocation topology seen by Open MPI.
+CPU_RANKFILE = """srun --mpi=none --cpu-bind=cores bash -ec '
+    mask=$(hwloc-bind --get)
+    cores=$(hwloc-calc --intersect core "$mask")
+    printf "rank %s=%s slot=%s\\n" "$SLURM_PROCID" "$(hostname -s)" "$cores"
+' | sort -t' ' -k2,2V > "$TMPDIR/cpu.rankfile"
+test "$(wc -l < "$TMPDIR/cpu.rankfile")" -eq "$SLURM_NTASKS"
+export MAP_OPT="rankfile:file=$TMPDIR/cpu.rankfile" """
+
 
 def call(argv, **kwargs):
     return subprocess.run([str(value) for value in argv], check=True, text=True, **kwargs)
@@ -111,7 +121,7 @@ def render_job(args):
         [f"#SBATCH --ntasks-per-node={resources['gpus_per_node']}",
          f"#SBATCH --gpus-per-node={resources['gpus_per_node']}"])
     mapping_lines = (
-        [f"export MAP_OPT={q('ppr:%d:node:pe=%d' % (ranks_per_node, cpus_per_task))}",
+        [CPU_RANKFILE,
          f"export OMP_NUM_THREADS={q(str(cpus_per_task))}"]
         if cpu_only else
         [f"source {q(str(mapping))}"])

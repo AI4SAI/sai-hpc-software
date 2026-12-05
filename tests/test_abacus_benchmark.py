@@ -337,6 +337,24 @@ class BenchmarkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete or changed"):
             benchmark.verify_retest(repeat, request, evidence)
 
+    def test_cpu_rankfile_requires_job_path_and_requested_core_count(self):
+        task = benchmark.prepare(self.args("dsprhbm"))
+        request = benchmark.verify(task)
+        traces = [self.affinity(request, rank) for rank in range(request["ranks"])]
+        hosts = [trace["hostname"] for trace in traces]
+        rankfile = "rankfile:file=" + str(task / "mpi-runtime/cpu.rankfile")
+        for trace in traces:
+            trace["environment"]["MAP_OPT"] = rankfile
+        self.assertEqual(len(benchmark.check_affinity(traces, hosts, request)), len(traces))
+        traces[0]["environment"]["MAP_OPT"] = rankfile + ".other"
+        with self.assertRaisesRegex(ValueError, "mapping"):
+            benchmark.check_affinity(traces, hosts, request)
+        traces[0]["environment"]["MAP_OPT"] = rankfile
+        traces[0]["cpus"].pop()
+        traces[0]["topology"].pop()
+        with self.assertRaisesRegex(ValueError, "physical cores"):
+            benchmark.check_affinity(traces, hosts, request)
+
     def test_analysis_rejects_missing_or_invalid_affinity_identity_and_openmp(self):
         cases = {
             "missing": None,
