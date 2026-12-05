@@ -114,6 +114,20 @@ class SuiteTests(unittest.TestCase):
                     self.assertIn('PREFERRED_DIAG_LIBRARY CUSOLVER', after)
         self.assertEqual(self.request['suite_files'], suite.prepare(self.source.__getitem__))
 
+    def test_new_solver_threshold_is_pinned_only_for_adapted_standard_solves(self):
+        native = 'tests/QS/regtest-cusolver/Si8-generalized.inp'
+        self.source[native] = self.source[native].replace(b'&GLOBAL\n', b'&GLOBAL\n  CUSOLVER_N_MIN 64\n')
+        suite.prepare(self.source.__getitem__, self.task)
+        for directory, inputs in suite.CASES.items():
+            for name, timer in inputs.items():
+                path = f'tests/QS/{directory}/{name}'
+                data = (self.task / path).read_bytes()
+                if directory == 'regtest-cusolver':
+                    self.assertEqual(data, self.source[path])
+                else:
+                    self.assertEqual(b'CUSOLVER_N_MIN 64' in data, timer == 'cp_fm_diag_cusolver')
+                    self.assertEqual(b'DIRECT_GENERALIZED_DIAGONALIZATION F' in data, timer == 'cp_fm_diag_cusolver')
+
     def test_complete_suite_allows_intentionally_short_scf_and_records_actual_coverage(self):
         result = suite.verify_results(self.task, self.request)
         self.assertEqual(len(result['cases']), 9)

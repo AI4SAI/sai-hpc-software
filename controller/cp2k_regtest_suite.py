@@ -133,6 +133,8 @@ def prepare(read_source, destination=None):
         write('tests/' + name, data)
     write('tests/QS/sample_xyz/SI_8.xyz', upstream('QS/sample_xyz/SI_8.xyz'))
     write('tests/TEST_DIRS', ''.join(f'QS/{d} cusolvermp\n' for d in CASES).encode())
+    native_input = read_source('tests/QS/regtest-cusolver/Si8-generalized.inp')
+    minimum = re.search(rb'^\s*(CUSOLVER_N_MIN[ \t]+[1-9]\d*)[ \t]*$', native_input, re.M)
     for directory, inputs in CASES.items():
         original_specs = specs(upstream(f'QS/{directory}/TEST_FILES.toml').decode())
         selected_specs = []
@@ -147,6 +149,10 @@ def prepare(read_source, destination=None):
                     if name != 'tailblock_hang.inp' or after.count('&GLOBAL\n') != 1:
                         raise ValueError('upstream solver selection changed: ' + relative)
                     after = after.replace('&GLOBAL\n', '&GLOBAL\n  PREFERRED_DIAG_LIBRARY CUSOLVER\n', 1)
+                if minimum and inputs[name] == 'cp_fm_diag_cusolver':
+                    after = after.replace('PREFERRED_DIAG_LIBRARY CUSOLVER',
+                        'PREFERRED_DIAG_LIBRARY CUSOLVER\n  ' + minimum[1].decode() +
+                        '\n  DIRECT_GENERALIZED_DIAGONALIZATION F', 1)
             write('tests/' + relative, after.encode())
             differences += difflib.unified_diff(before.splitlines(True), after.splitlines(True),
                 fromfile='upstream/tests/' + relative, tofile='tests/' + relative)
