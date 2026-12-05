@@ -30,6 +30,15 @@ def module_text(prefix, site_sha, config_sha):
     return text.encode()
 
 
+def source_documents(source_archive):
+    with tarfile.open(source_archive) as archive:
+        notice = archive.extractfile('tytso-e2fsprogs-45651ef/NOTICE').read()
+        man = archive.extractfile('tytso-e2fsprogs-45651ef/misc/fuse2fs.1.in').read().decode()
+    man = man.replace('@E2FSPROGS_MONTH@', 'March').replace('@E2FSPROGS_YEAR@', '2025')
+    return {'share/licenses/e2fsprogs/NOTICE': notice,
+            'share/man/man1/fuse2fs.1': man.replace('@E2FSPROGS_VERSION@', '1.47.4').encode()}
+
+
 def main():
     deploy.plain(SOURCE)
     deploy.require(deploy.digest(SOURCE) == deploy.BINARY_SHA256, 'Qualified driver changed')
@@ -38,14 +47,8 @@ def main():
     deploy.require(not root.exists(), 'Payload already exists; verify it instead of restaging')
     site = deploy.SITE_CONFIG.read_bytes()
     config = configuration(site, deploy.PREFIX)
-    with tarfile.open(ARCHIVE) as archive:
-        notice = archive.extractfile('tytso-e2fsprogs-45651ef/NOTICE').read()
-        man = archive.extractfile('tytso-e2fsprogs-45651ef/misc/fuse2fs.1.in').read().decode()
-    man = man.replace('@E2FSPROGS_MONTH@', 'March').replace('@E2FSPROGS_YEAR@', '2025')
-    man = man.replace('@E2FSPROGS_VERSION@', '1.47.4')
     for name, content in {'bin/fuse2fs': SOURCE.read_bytes(), 'etc/apptainer.conf': config,
-                          'share/licenses/e2fsprogs/NOTICE': notice,
-                          'share/man/man1/fuse2fs.1': man.encode()}.items():
+                          **source_documents(ARCHIVE)}.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open('xb') as stream:
