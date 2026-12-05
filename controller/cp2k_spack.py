@@ -45,6 +45,9 @@ LIBXC_SHA256 = '3915fac94416e4c415534223ea492ad2663f928acf27e98662c861b094a6c306
 LIBXS_ARCHIVE = 'libxs-cc9188a.tar.gz'
 LIBXS_SHA256 = 'df7ce1ea8087663cff31e0ac9d018b8406d4489bd86f2923bf27147de62f33e5'
 LIBXS_URL = 'https://codeload.github.com/hfp/libxs/tar.gz/cc9188a'
+LIBXS_DEVELOPMENT_ARCHIVE = 'libxs-de26d29.tar.gz'
+LIBXS_DEVELOPMENT_SHA256 = 'f5d558a4d490ffa9aad0cb842b1eaedb0801a681b99c953b9aa0c7fd66385f63'
+LIBXS_DEVELOPMENT_URL = 'https://codeload.github.com/hfp/libxs/tar.gz/de26d29'
 
 
 def cache_source_updates(destination):
@@ -58,10 +61,12 @@ def cache_source_updates(destination):
                          (TBLITE_DEVELOPMENT_ARCHIVE, TBLITE_DEVELOPMENT_SHA256),
                          (ELPA_ARCHIVE, ELPA_SHA256),
                          (LIBXC_ARCHIVE, LIBXC_SHA256),
-                         (LIBXS_ARCHIVE, LIBXS_SHA256)):
+                         (LIBXS_ARCHIVE, LIBXS_SHA256),
+                         (LIBXS_DEVELOPMENT_ARCHIVE, LIBXS_DEVELOPMENT_SHA256)):
         archive = destination / name
         if not archive.is_file() or hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
-            url = LIBXS_URL if name == LIBXS_ARCHIVE else 'https://www.cp2k.org/static/downloads/' + name
+            urls = {LIBXS_ARCHIVE: LIBXS_URL, LIBXS_DEVELOPMENT_ARCHIVE: LIBXS_DEVELOPMENT_URL}
+            url = urls.get(name, 'https://www.cp2k.org/static/downloads/' + name)
             with urllib.request.urlopen(url, timeout=60) as response:
                 data = response.read()
             if hashlib.sha256(data).hexdigest() != digest:

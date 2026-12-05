@@ -16,6 +16,8 @@ case "$version:$checksum" in
     archive="$updates/libxs-$version.tar.gz" ;;
   cc9188a:df7ce1ea8087663cff31e0ac9d018b8406d4489bd86f2923bf27147de62f33e5)
     archive="$updates/libxs-$version.tar.gz" ;;
+  de26d29:f5d558a4d490ffa9aad0cb842b1eaedb0801a681b99c953b9aa0c7fd66385f63)
+    archive="$updates/libxs-$version.tar.gz" ;;
   *) echo "unsupported or missing CP2K LibXS version/checksum: $version" >&2; exit 1 ;;
 esac
 # Intermediate development commits used 1.0.0 plus an upstream repair. Newer

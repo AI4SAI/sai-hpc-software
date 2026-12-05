@@ -68,29 +68,32 @@ class CP2KDependencyArchiveTests(unittest.TestCase):
             "elpa-2026.02.002.tar.gz": b"verified ELPA toolchain fixture",
             "libxc-7.1.2.tar.bz2": b"verified LibXC toolchain fixture",
             "libxs-cc9188a.tar.gz": b"verified LibXS toolchain fixture",
+            "libxs-de26d29.tar.gz": b"updated LibXS toolchain fixture",
         }
         for constant, name in (("WIGNERNJ_SHA256", "libwignernj-0.8.0.tar.gz"),
                                ("TBLITE_RELEASE_SHA256", "tblite-0.6.0.tar.xz"),
                                ("TBLITE_DEVELOPMENT_SHA256", "tblite-0.8.0.tar.xz"),
                                ("ELPA_SHA256", "elpa-2026.02.002.tar.gz"),
                                ("LIBXC_SHA256", "libxc-7.1.2.tar.bz2"),
-                               ("LIBXS_SHA256", "libxs-cc9188a.tar.gz")):
+                               ("LIBXS_SHA256", "libxs-cc9188a.tar.gz"),
+                               ("LIBXS_DEVELOPMENT_SHA256", "libxs-de26d29.tar.gz")):
             digest = patch.object(cp2k_spack, constant,
                                   hashlib.sha256(self.contents[name]).hexdigest())
             digest.start()
             self.addCleanup(digest.stop)
 
     def download(self, url, **kwargs):
-        name = (cp2k_spack.LIBXS_ARCHIVE if url == cp2k_spack.LIBXS_URL else
-                url.removeprefix("https://www.cp2k.org/static/downloads/"))
+        libxs = {cp2k_spack.LIBXS_URL: cp2k_spack.LIBXS_ARCHIVE,
+                 cp2k_spack.LIBXS_DEVELOPMENT_URL: cp2k_spack.LIBXS_DEVELOPMENT_ARCHIVE}
+        name = libxs.get(url, url.removeprefix("https://www.cp2k.org/static/downloads/"))
         return io.BytesIO(self.contents[name])
 
     def test_downloads_archives_and_only_refetches_damaged_cache_entries(self):
         expected = [self.cache / name for name in self.contents]
         with patch("urllib.request.urlopen", side_effect=self.download) as download:
             self.assertEqual(cp2k_spack.cache_source_updates(self.cache), expected)
-            self.assertEqual(download.call_count, 6)
-            self.assertEqual(download.call_args.args[0], cp2k_spack.LIBXS_URL)
+            self.assertEqual(download.call_count, len(expected))
+            self.assertEqual(download.call_args.args[0], cp2k_spack.LIBXS_DEVELOPMENT_URL)
             for archive in expected:
                 self.assertEqual(archive.read_bytes(), self.contents[archive.name])
             download.reset_mock()
@@ -189,7 +192,8 @@ class CP2KLibxsSelectionTests(unittest.TestCase):
         for version, checksum, directory in (
                 ("1.0.0", "de26f50cb986a2f0e4f92c0eb489d40a44f7e4c5acd22751a6cfa2829dabd04d", "cache"),
                 ("930a2c4", "552f9dd5af66b593d81aeb5aeb8acedba01943ae8d0c1bc036ea79f5fa591e88", "updates"),
-                ("cc9188a", cp2k_spack.LIBXS_SHA256, "updates")):
+                ("cc9188a", cp2k_spack.LIBXS_SHA256, "updates"),
+                ("de26d29", cp2k_spack.LIBXS_DEVELOPMENT_SHA256, "updates")):
             with self.subTest(version=version):
                 result = self.run_helper(version, checksum)
                 self.assertNotEqual(result.returncode, 0)
@@ -198,7 +202,8 @@ class CP2KLibxsSelectionTests(unittest.TestCase):
 
     def test_changed_version_or_checksum_is_rejected(self):
         for version, checksum in (("1.1.0", cp2k_spack.LIBXS_SHA256),
-                                  ("930a2c4", "0" * 64), ("cc9188a", "0" * 64), ("", "")):
+                                  ("930a2c4", "0" * 64), ("cc9188a", "0" * 64),
+                                  ("de26d29", "0" * 64), ("", "")):
             with self.subTest(version=version):
                 result = self.run_helper(version, checksum)
                 self.assertNotEqual(result.returncode, 0)
