@@ -41,11 +41,22 @@ def checksum(path):
     return result.hexdigest()
 
 
+def shared_permissions(path, mode, *, directory=False):
+    required = 0o555 if directory else 0o444
+    if mode & required != required or mode & 0o022:
+        kind = 'directory' if directory else 'module file'
+        access = 'readable and traversable' if directory else 'readable'
+        raise ValueError(f'Unsafe shared {kind} permissions: {path} '
+                         f'(mode {stat.S_IMODE(mode):04o}); must be {access} by all users '
+                         'and not writable by group or others.')
+
+
 def inventory(root):
     root = Path(root)
     if root.is_symlink() or not root.is_dir():
         raise ValueError(f'Expected a real payload directory: {root}')
     root = root.resolve()
+    shared_permissions(root, root.stat().st_mode, directory=True)
     result = {}
     for path in sorted(root.rglob('*')):
         name, mode = path.relative_to(root).as_posix(), path.lstat().st_mode
@@ -58,7 +69,9 @@ def inventory(root):
             if mode & 0o7022:
                 raise ValueError(f'Unsafe payload permissions: {path}')
             result[name] = {'kind': 'file', 'sha256': checksum(path), 'mode': stat.S_IMODE(mode)}
-        elif not stat.S_ISDIR(mode):
+        elif stat.S_ISDIR(mode):
+            shared_permissions(path, mode, directory=True)
+        else:
             raise ValueError(f'Special payload file: {path}')
     return result
 
@@ -134,9 +147,13 @@ def module_file(component):
             raise ValueError('Refusing a symbolic-link MUMPS module.')
     else:
         path = path.resolve(strict=True)  # Retain existing site module symlinks.
-    if path.exists() and not path.is_file():
+    if not path.exists():
+        return path, None
+    mode = path.stat().st_mode
+    if not stat.S_ISREG(mode):
         raise ValueError(f'Expected a regular modulefile: {path}')
-    return path, path.read_bytes().decode('utf-8') if path.exists() else None
+    shared_permissions(path, mode)
+    return path, path.read_bytes().decode('utf-8')
 
 
 def preflight(package, installed=False):
