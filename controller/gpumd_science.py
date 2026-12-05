@@ -229,8 +229,8 @@ TRAIN_CONFIG = """type 2 Te Pb
 version 4
 cutoff 8 4
 n_max 6 6
-basis_size 6 6
-l_max 4 2 0
+basis_size {basis_size}
+l_max {l_max}
 neuron 30
 population 10
 generation 2
@@ -297,7 +297,16 @@ def prepare(source, destination):
     for name in ("nep.txt", "nep.restart"):
         shutil.copyfile(source / "examples/nep_train" / name, training / name)
     (training / "train.xyz").write_text(first_frame(source / "examples/nep_train/train.xyz"))
-    (training / "nep.in").write_text(TRAIN_CONFIG)
+    # The upstream restart has exactly the descriptor dimensions of its
+    # accompanying potential, including optional higher-order invariants.
+    model = (training / "nep.txt").read_text()
+    dimensions = {}
+    for field in ("basis_size", "l_max"):
+        match = re.search(rf"^{field}[ \t]+([0-9]+(?:[ \t]+[0-9]+)*)[ \t]*$", model, re.M)
+        if not match:
+            raise ValueError("missing NEP model dimensions: " + field)
+        dimensions[field] = match[1]
+    (training / "nep.in").write_text(TRAIN_CONFIG.format(**dimensions))
     gradient = destination / "gnep"
     gradient.mkdir()
     shutil.copyfile(source / "tests_pytest/fixtures/training/train.xyz", gradient / "train.xyz")
