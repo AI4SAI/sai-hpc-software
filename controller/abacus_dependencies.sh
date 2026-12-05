@@ -54,24 +54,25 @@ else
   grep -q '_GLIBCXX_USE_CXX11_ABI=1' "$deps/libtorch/share/cmake/Torch/TorchConfig.cmake"
   abacus_ml_options=("-DTorch_DIR=$deps/libtorch/share/cmake/Torch")
 fi
-for package in cereal-master rapidjson-master json-3.12.0 LibRI-b0eff7a LibComm-master libnpy-1.0.1 NEP_CPU-main libtorch; do
+for package in cereal-master rapidjson-master json-3.12.0 LibRI-b0eff7a LibComm-master libnpy-1.0.1 NEP_CPU-1.5.1 libtorch; do
   mkdir -p "$INSTALL_PREFIX/share/licenses/$package"
   for license in /workspace/dependencies/"$package"/{LICENSE*,COPYING*,NOTICE*}; do
     if [[ -f "$license" ]]; then cp "$license" "$INSTALL_PREFIX/share/licenses/$package/"; fi
   done
 done
 
-# The site's NEP DSO has no SONAME and records another ABACUS install in
-# RUNPATH. Recompile its locked source on this partition instead of inheriting
-# its ISA or absolute dependencies. SONAME keeps DT_NEEDED relocatable.
-mkdir -p "$deps/nep/lib" "$deps/nep/include"
-cp /workspace/dependencies/NEP_CPU-main/src/*.h "$deps/nep/include/"
-g++ -O3 -DNDEBUG -fPIC -std=c++11 -march=native -mtune=native \
-  -I/workspace/dependencies/NEP_CPU-main/src -shared \
-  /workspace/dependencies/NEP_CPU-main/src/nep.cpp \
-  /workspace/dependencies/NEP_CPU-main/src/ewald_nep.cpp \
-  /workspace/dependencies/NEP_CPU-main/src/neighbor_nep.cpp \
-  -Wl,-soname,libnep.so '-Wl,-rpath,$ORIGIN' -o "$deps/nep/lib/libnep.so"
+cmake -S /workspace/dependencies/NEP_CPU-1.5.1 -B /workspace/dependency-build/nep \
+  -DCMAKE_INSTALL_PREFIX="$deps/nep" -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_SHARED_LIBS=ON -DNEP_CPU_OPENMP=ON '-DCMAKE_CXX_FLAGS=-march=native -mtune=native'
+cmake --build /workspace/dependency-build/nep --parallel "$BUILD_JOBS"
+cmake --install /workspace/dependency-build/nep
+if [[ -f /workspace/source/cmake/modules/FindNEP.cmake ]]; then
+  # Older releases consume the library and header directly.
+  abacus_nep_options=("-DNEP_DIR=$deps/nep" "-DNEP_INCLUDE_DIR=$deps/nep/include/NEP_CPU"
+                      "-DNEP_LIBRARY=$deps/nep/lib/libnep_cpu.so")
+else
+  abacus_nep_options=(-DENABLE_NEP=ON "-DNEP_CPU_DIR=$deps/nep/lib/cmake/NEP_CPU")
+fi
 
 # An array is consumed by the ABACUS recipe; no eval or build-path runtime env.
 abacus_dependency_options=(
@@ -81,7 +82,7 @@ abacus_dependency_options=(
   "-DLIBRI_DIR=$deps/LibRI-b0eff7a" "-DLIBCOMM_DIR=$deps/LibComm-master"
   "-Dcereal_DIR=$deps/cereal/lib/cmake/cereal"
   "${abacus_ml_options[@]}"
-  "-Dlibnpy_INCLUDE_DIR=$deps/libnpy-1.0.1/include" "-DNEP_DIR=$deps/nep"
+  "-Dlibnpy_INCLUDE_DIR=$deps/libnpy-1.0.1/include" "${abacus_nep_options[@]}"
   '-DCMAKE_INSTALL_RPATH=$ORIGIN/../dependencies/libtorch/lib;$ORIGIN/../dependencies/nep/lib'
   -DCMAKE_INSTALL_RPATH_USE_LINK_PATH=OFF -DCMAKE_BUILD_RPATH_USE_ORIGIN=ON
   -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON)

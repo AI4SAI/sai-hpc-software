@@ -60,6 +60,16 @@ class ParityTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "feature parity failed"):
                     self.check(info=self.info.replace(f"{label}: yes", f"{label}: no"))
 
+    def test_nep_151_requires_packaged_library_for_both_cmake_interfaces(self):
+        packaged = self.ldd.replace("libnep.so", "libnep_cpu.so")
+        for setting in ("NEP_CPU_DIR:PATH=/prefix/nep/lib/cmake/NEP_CPU",
+                        "NEP_LIBRARY:FILEPATH=/prefix/nep/lib/libnep_cpu.so"):
+            with self.subTest(setting=setting):
+                cache = self.cache + "\n" + setting
+                self.check(cache=cache, ldd=packaged)
+                with self.assertRaisesRegex(ValueError, "libnep_cpu.so must resolve"):
+                    self.check(cache=cache, ldd=self.ldd)
+
     def test_full_profile_requires_every_added_backend_and_site_mpi(self):
         profile = json.loads((ROOT / 'controller/abacus_full_profile.json').read_text())
         self.assertFalse(profile['enabled'])
@@ -474,7 +484,8 @@ class ParityTests(unittest.TestCase):
     def test_nep_is_recompiled_with_soname_and_runtime_env_is_prefix_relative(self):
         recipe = (ROOT / "controller/abacus_dependencies.sh").read_text()
         self.assertIn("-march=native -mtune=native", recipe)
-        self.assertIn("-Wl,-soname,libnep.so", recipe)
+        self.assertIn("-DBUILD_SHARED_LIBS=ON", recipe)
+        self.assertIn("-DENABLE_NEP=ON", recipe)
         self.assertIn("-DCMAKE_INSTALL_RPATH=$ORIGIN", recipe)
         self.assertNotIn("install/NEP_CPU-main/lib/libnep.so", recipe)
         entry = (ROOT / "controller/container_entry.sh").read_text()

@@ -50,7 +50,9 @@ def check_features(info, cache, dependencies, target, prefix, lock):
     expected_libraries = {
         "libelpa": elpa_root(target) + "/lib/",
         "libtorch_cpu.so": str(prefix / "dependencies/libtorch/lib") + "/",
-        "libnep.so": str(prefix / "dependencies/nep/lib") + "/",
+        ("libnep_cpu.so" if config.get("NEP_CPU_DIR") or
+         config.get("NEP_LIBRARY", "").endswith("/libnep_cpu.so") else "libnep.so"):
+            str(prefix / "dependencies/nep/lib") + "/",
     }
     external_ml = ml_roots(lock)
     if external_ml:
