@@ -41,12 +41,29 @@ class ELPASetupFixTests(unittest.TestCase):
 
 
 class NCCLProgressFixTests(unittest.TestCase):
+    def test_unrelated_edits_and_upstream_barrier(self):
+        fixture = Path(__file__).parent / 'fixtures/cp2k_cusolver_0fa5e2d5.c.gz'
+        original = gzip.decompress(fixture.read_bytes()) + b'\n/* unrelated change */\n'
+        broadcast = fixes.NCCL_BROADCAST.replace('comm);', 'ctx->comm);').encode()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / 'src/fm/cp_fm_cusolver.c'
+            source.parent.mkdir(parents=True)
+            source.write_bytes(original)
+            self.assertTrue(fixes.fix_nccl_progress(root, root / 'metadata')['applied'])
+            upstream = original.replace(broadcast, broadcast + b'  MPI_Barrier(ctx->comm);\n')
+            source.write_bytes(upstream)
+            self.assertFalse(fixes.fix_nccl_progress(root, root / 'metadata')['applied'])
+            self.assertEqual(source.read_bytes(), upstream)
+
     def test_reviewed_daily_sources_only_change_context_bootstrap_and_are_idempotent(self):
         layouts = (
             ('be0de0a7', '8953ed28c2dc261c00e55e8d5a51ff9dc26050de28934ae54fc7f102a1386c23',
              '8dd2ad5635cdbc4069b499c2fdc69e71eb7e8a012441345104bdedb2deccfaaf'),
             ('0fa5e2d5', 'a183434c133d66ac29632e24463af26cbbb40961d008c6480311a36c95a73980',
              'c4825a9a3e81b68b821d141efbf9b61740e94e1136ed019ef3bd61dbd4721996'),
+            ('8c076d70', 'd3aeb3a30b627d5a3af0d8e3afe5956f69dd944a6c84f8daa01448e67e361aed',
+             'd649017c7a99fb34c66e45ddfe78f1370102884bed90c4e4e0d5684959d4809a'),
         )
         for revision, before_sha, after_sha in layouts:
             with self.subTest(revision=revision), tempfile.TemporaryDirectory() as folder:
@@ -73,11 +90,42 @@ class NCCLProgressFixTests(unittest.TestCase):
                 self.assertFalse(fixes.fix_nccl_progress(root / 'source', root / 'metadata')['applied'])
                 self.assertEqual(source.read_bytes(), repaired)
 
+    def test_call_spacing_is_preserved_but_extra_calls_are_rejected(self):
+        fixture = Path(__file__).parent / 'fixtures/cp2k_cusolver_8c076d70.c.gz'
+        original = gzip.decompress(fixture.read_bytes())
+        call = b'NCCL_CHECK(ncclCommInitRank(&ctx->nccl_comm, nranks, nccl_id, rank));'
+        spaced = call.replace(b'CHECK(', b'CHECK( \n    ').replace(b'Rank(', b'Rank (')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / 'src/fm/cp_fm_cusolver.c'
+            source.parent.mkdir(parents=True)
+            metadata = root / 'metadata'
+            for extra in (call, spaced, b'ncclCommInitRank (&other, nranks, nccl_id, rank);'):
+                with self.subTest(extra=extra):
+                    changed = original.replace(call, call + b'\n  ' + extra)
+                    source.write_bytes(changed)
+                    with self.assertRaises(ValueError):
+                        fixes.fix_nccl_progress(root, metadata)
+                    self.assertEqual(source.read_bytes(), changed)
+                    self.assertFalse(metadata.exists())
+            changed = original.replace(call, spaced)
+            source.write_bytes(changed)
+            self.assertTrue(fixes.fix_nccl_progress(root, metadata)['applied'])
+            repaired = source.read_bytes()
+            progress = fixes.NCCL_PROGRESS.replace('comm);', 'ctx->comm);').encode()
+            self.assertEqual(repaired.replace(progress, b'', 1), changed)
+            self.assertFalse(fixes.fix_nccl_progress(root, metadata)['applied'])
+            self.assertEqual(source.read_bytes(), repaired)
+
     def test_daily_sources_reject_changed_communicator_or_barrier_at_wrong_location(self):
         for revision in ('be0de0a7', '0fa5e2d5'):
             original = gzip.decompress((Path(__file__).parent / 'fixtures' /
                                         f'cp2k_cusolver_{revision}.c.gz').read_bytes())
             changes = (
+                original.replace(b'#if defined(__CUSOLVERMP_NCCL)\n  ncclUniqueId',
+                                 b'#if defined(OTHER_BACKEND)\n  ncclUniqueId'),
+                original.replace(b'MPI_Comm_rank(ctx->comm,', b'MPI_Comm_rank(comm,'),
+                original.replace(b'&ctx->nccl_comm, nranks', b'&other_comm, nranks'),
                 original.replace(b'MPI_Comm_dup(comm, &ctx->comm);', b'ctx->comm = comm;'),
                 original.replace(b'    return ctx;', b'    MPI_Barrier(ctx->comm);\n    return ctx;'),
                 original.replace(b'  ncclUniqueId nccl_id;',

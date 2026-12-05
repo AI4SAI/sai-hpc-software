@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
 UPSTREAM = 'https://github.com/cp2k/cp2k/pull/6261'
@@ -25,23 +26,6 @@ SETUP = '''      ! Finalize GPU setup when a GPU kernel is used. Ensure ELPA doe
 
 '''
 
-# v2026.2 initializes NCCL separately in three solver routines. Upstream #6465
-# (ca8d286b8450cd59e3d8e31029a498985a473c46) shares one initialization in
-# get_context(), using ctx->comm. Keep both reviewed layouts and exact hashes;
-# further upstream changes still require review before modifying the source.
-NCCL_SOURCE_SHA256 = '379cda72ac8c18e18f30ffd019b37ae0e8216572c40f5e6ad2fbceb6decd4ad8'
-NCCL_REPAIRED_SHA256 = 'eb22082437dbee127fedd77a8f7e2f7cb05444b507b2a4be29843cc1fa9ceff3'
-NCCL_CONTEXT_SOURCE_SHA256 = '9f68fe666f1f1c9da411c8bd6dd7810dd8572c39c486efbe4afb4a3c15e14b31'
-NCCL_CONTEXT_REPAIRED_SHA256 = '6fa681c45d5dce92eeb33a7047a851d5bcc5146133e4e50d48804a30f1fa7b40'
-# #6611 replaces assertions without changing NCCL initialization. #6701
-# changes complex generalized input uploads, also leaving get_context intact.
-# Both still need MPI progress on the duplicated context communicator between
-# the unique-ID broadcast and blocking ncclCommInitRank. Cached contexts return
-# before this site; the CAL branch and solver/upload routines remain unchanged.
-NCCL_ASSERT_SOURCE_SHA256 = '8953ed28c2dc261c00e55e8d5a51ff9dc26050de28934ae54fc7f102a1386c23'
-NCCL_ASSERT_REPAIRED_SHA256 = '8dd2ad5635cdbc4069b499c2fdc69e71eb7e8a012441345104bdedb2deccfaaf'
-NCCL_UPLOAD_SOURCE_SHA256 = 'a183434c133d66ac29632e24463af26cbbb40961d008c6480311a36c95a73980'
-NCCL_UPLOAD_REPAIRED_SHA256 = 'c4825a9a3e81b68b821d141efbf9b61740e94e1136ed019ef3bd61dbd4721996'
 NCCL_BROADCAST = '  MPI_Bcast(&nccl_id, sizeof(nccl_id), MPI_BYTE, 0, comm);\n'
 NCCL_PROGRESS = '''  // Drain outstanding MPI traffic before entering blocking NCCL bootstrap.
   // ScaLAPACK peers can still require MPI progress after this rank returns.
@@ -89,31 +73,49 @@ def fix_nccl_progress(source, metadata):
     path = Path(source) / 'src/fm/cp_fm_cusolver.c'
     before = path.read_bytes()
     digest = hashlib.sha256(before).hexdigest()
-    layouts = (
-        (NCCL_SOURCE_SHA256, NCCL_REPAIRED_SHA256, 'comm', 3),
-        (NCCL_CONTEXT_SOURCE_SHA256, NCCL_CONTEXT_REPAIRED_SHA256, 'ctx->comm', 1),
-        (NCCL_ASSERT_SOURCE_SHA256, NCCL_ASSERT_REPAIRED_SHA256, 'ctx->comm', 1),
-        (NCCL_UPLOAD_SOURCE_SHA256, NCCL_UPLOAD_REPAIRED_SHA256, 'ctx->comm', 1),
+    text = before.decode()
+    context = 'static cp_fm_cusolver_context *get_context('
+    shared = context in text
+    routines = (context,) if shared else (
+        'void cp_fm_diag_cusolver(', 'void cp_fm_diag_cusolver_sygvd(', 'void cp_cfm_diag_cusolver_hegvd(',
     )
-    for source_digest, repaired_digest, communicator, sites in layouts:
-        if digest not in (source_digest, repaired_digest):
-            continue
-        applied = digest == source_digest
-        after = before
-        if applied:
-            broadcast = NCCL_BROADCAST.replace('comm);', communicator + ');')
-            progress = NCCL_PROGRESS.replace('comm);', communicator + ');')
-            text = before.decode()
-            if text.count(broadcast) != sites:
-                raise ValueError('unrecognized CP2K NCCL bootstrap sites')
-            after = text.replace(broadcast, broadcast + progress).encode()
-            if hashlib.sha256(after).hexdigest() != repaired_digest:
-                raise ValueError('CP2K NCCL progress repair differs from reviewed bytes')
-            path.write_bytes(after)
-        break
-    else:
-        raise ValueError('unrecognized CP2K cuSOLVER source SHA-256 ' + digest +
-                         '; review MPI progress repair')
+    comm = 'ctx->comm' if shared else 'comm'
+    broadcast = NCCL_BROADCAST.replace('comm);', comm + ');')
+    progress = NCCL_PROGRESS.replace('comm);', comm + ');')
+    target = '&ctx->nccl_comm' if shared else '&nccl_comm'
+    setup = '' if shared else '\n  ncclComm_t nccl_comm;\n'
+    # Count the identifier independently of its wrapper and formatting. Any
+    # unaccounted use must be reviewed before any of the sites are edited.
+    sites = len(re.findall(r'\bncclCommInitRank\b', text))
+    if sites != len(routines):
+        raise ValueError('unrecognized CP2K NCCL bootstrap ' + digest)
+    barrier = f'  MPI_Barrier({comm});\n'
+    init = re.compile(re.escape(setup) + r'  NCCL_CHECK\s*\(\s*ncclCommInitRank\s*\(\s*'
+                      + re.escape(target) + r',\s*nranks,\s*nccl_id,\s*rank\s*\)\s*\);\n#else\b')
+    comm_setup = 'MPI_Comm_dup(comm, &ctx->comm);' if shared else 'MPI_Comm comm = MPI_Comm_f2c(fortran_comm);'
+    rank_size = f'  MPI_Comm_rank({comm}, &rank);\n  MPI_Comm_size({comm}, &nranks);'
+    insertions = []
+    for routine in routines:
+        body = re.search('^' + re.escape(routine) + r'[^;{]*\{.*?^\}', text, re.M | re.S)
+        if not body:
+            raise ValueError('unrecognized CP2K NCCL routine ' + digest)
+        before_bcast, found, rest = body.group().partition(broadcast)
+        setup_code, ranks, branch = before_bcast.partition(rank_size)
+        if (not found or not ranks or '\n  ' + comm_setup + '\n' not in setup_code
+                or not branch.rpartition('\n#')[2].startswith('if defined(__CUSOLVERMP_NCCL)\n')
+                or re.search(r'\bMPI_Barrier\s*\(', before_bcast)):
+            raise ValueError('unrecognized CP2K communicator setup ' + digest)
+        # Accept either our barrier or an equivalent upstream barrier at this site.
+        if init.match(rest):
+            insertions.append(body.start() + len(before_bcast) + len(broadcast))
+        elif not any(rest.startswith(prefix) and init.match(rest[len(prefix):]) for prefix in (progress, barrier)):
+            raise ValueError('unrecognized CP2K NCCL bootstrap ' + digest)
+    for offset in sorted(insertions, reverse=True):
+        text = text[:offset] + progress + text[offset:]
+    applied = bool(insertions)
+    after = text.encode()
+    if applied:
+        path.write_bytes(after)
     record = dict(applied=applied, source_file='src/fm/cp_fm_cusolver.c',
                   before_sha256=digest, after_sha256=hashlib.sha256(after).hexdigest(),
                   bootstrap_sites=sites, repair='MPI progress barrier before blocking NCCL bootstrap')
