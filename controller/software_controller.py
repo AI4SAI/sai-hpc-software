@@ -349,6 +349,15 @@ def render_job(args):
     entrypoint = "container_entry.sh" if args.software == "abacus" else f"{args.software}_container_entry.sh"
     argv = ["/usr/bin/bash", f"/control/{entrypoint}", "build", args.software, sha, args.version, args.target,
             json.dumps(delivery, sort_keys=True, separators=(",", ":"))]
+    build_image = image
+    provider_check = []
+    if args.software == "gpumd" and getattr(args, "indexed_graph", False):
+        from gpumd_science import DP_IMAGES, DP_SNAPSHOT
+        build_image = ROOT / "experimental/deepmd-standalone/runs" / (
+            f"dp-47403633428-1-development-{args.target}-4d5078832614/candidate.sif")
+        argv.append(f"/opt/apps/deepmd-kit/deepmd-kit-development-{DP_SNAPSHOT}/{target['partition']}")
+        provider_check = [shlex.join(["printf", "%s  %s\\n", DP_IMAGES[args.target], str(build_image)])
+                          + " | sha256sum --check --status"]
     extra_binds = ((ROOT / "cache/spack", "/input/spack"),
                    (ROOT / "cache/cp2k-auxiliary", "/input/auxiliary-cache"),
                    (r / "input/cp2k-updates", "/input/updates"),
@@ -384,7 +393,8 @@ def render_job(args):
             source_repo = None
         if args.software == "cp2k" and phase == "build" and not final:
             binds = (*binds, *cp2k_mpi_build_binds())
-        command = container_command(sif if final else image, cmd, overlay=None if final else overlay,
+        phase_image = build_image if phase == "build" else image
+        command = container_command(sif if final else phase_image, cmd, overlay=None if final else overlay,
                                  control=CONTROL, repository=source_repo,
                                  jobs=args.jobs, gpu=bool(target["gpus"]), extra_binds=runtime_binds() if final and args.software == "abacus" else binds,
                                  runtime=r / "runtime" if final and args.software == "cp2k" else None)
@@ -474,7 +484,7 @@ def render_job(args):
         shlex.join(["/usr/bin/python3", "-c",
                     f"import sys; sys.path.insert(0, {str(CONTROL)!r}); "
                     f"from remote_controller import require_capacity; require_capacity({str(ROOT)!r}, {args.overlay_mb})"]),
-        *prepare,
+        *provider_check, *prepare,
         *([shlex.join(['/usr/sbin/e2fsck', '-fn', str(overlay)]) + ' > ' +
            q(str(r / 'results/overlay-after-build-fsck.txt')) + ' 2>&1']
           if args.software in ('abacus', 'qe') else []),
@@ -512,6 +522,9 @@ def submit(args):
         raise ValueError("run already submitted; choose a fresh run id")
     repo = ROOT / "cache/repositories" / args.software
     call(["git", "--git-dir", repo, "cat-file", "-e", safe_sha(args.sha) + "^{commit}"])
+    if args.software == "gpumd":
+        from gpumd_science import needs_indexed_graph
+        args.indexed_graph = needs_indexed_graph(repo, args.sha)
     fingerprint = recipe_fingerprint(args.software)
     args.identity = request_identity(args)
     if getattr(args, 'dependencies_run', None):

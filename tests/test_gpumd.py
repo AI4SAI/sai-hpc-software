@@ -102,6 +102,23 @@ class GpumdContractTests(unittest.TestCase):
             science.stage_md_model(root / 'inputs', case)
             self.assertEqual((case / 'nep.txt').read_text(), 'independently trained GNEP model\n')
 
+    def test_indexed_dp_build_pins_only_its_target_image(self):
+        for target, digest in science.DP_IMAGES.items():
+            args = argparse.Namespace(software="gpumd", target=target, run_id="gpumd-test",
+                sha="a" * 40, version="v5.9.1", track="release", source_ref="v5.9.1",
+                jobs=6, minutes=120, overlay_mb=8192)
+            for indexed in (False, True):
+                args.indexed_graph = indexed
+                script = build.render_job(args)
+                subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+                self.assertEqual(digest in script, indexed)
+                for phase in ("build", "export", "verify"):
+                    command = next(line for line in script.splitlines()
+                                   if f"/control/gpumd_container_entry.sh {phase} gpumd" in line)
+                    image = shlex.split(command)[shlex.split(command).index("/usr/bin/bash") - 1]
+                    self.assertEqual(image.endswith(f"-{target}-4d5078832614/candidate.sif"),
+                                     indexed and phase == "build")
+
     def test_science_script_uses_single_gpu_and_same_image_baseline(self):
         request = {"target": "8v100v0-avx512", "version": "master-a", "run_id": "gpumd-test-science",
                    "build_run_id": "build",
@@ -490,6 +507,24 @@ class GpumdDeliveryTests(unittest.TestCase):
         altered["partition"] = "DSPRHBM"
         with self.assertRaises(ValueError):
             science.build_native_entry(altered, altered["install_prefix"], environment, reports)
+
+    def test_candidate_sdk_and_stable_reference_use_distinct_libraries(self):
+        entry, environment, reports = self.entry()
+        identity = entry["identity"]
+        prefix = identity["install_prefix"]
+        sdk = prefix + "/share/gpumd/deepmd"
+        env = dict(environment, DEEPMD_ROOT=sdk, DP_BACKEND_PLUGIN_PATH=sdk + "/lib",
+                   LD_LIBRARY_PATH=sdk + "/lib:" + environment["LD_LIBRARY_PATH"])
+        reports["gpumd"] += f"libdeepmd_cc.so => {sdk}/lib/libdeepmd_cc.so (0x123)\n"
+        native = science.build_native_entry(identity, prefix, env, reports)
+        self.assertEqual(native["runtime"]["set"]["DP_BACKEND_PLUGIN_PATH"], sdk + "/lib")
+        self.assertEqual(native["runtime"]["prepend"]["LD_LIBRARY_PATH"][0], sdk + "/lib")
+        baseline = science.site_environment(env)
+        self.assertEqual(baseline["LD_LIBRARY_PATH"], environment["LD_LIBRARY_PATH"])
+        self.assertEqual(baseline["DP_BACKEND_PLUGIN_PATH"], science.DEEPMD + "/lib")
+        reports["gpumd"] += f"libdeepmd.so => {science.DEEPMD}/lib/libdeepmd.so (0x456)\n"
+        with self.assertRaisesRegex(ValueError, "mixed DeePMD"):
+            science.build_native_entry(identity, prefix, env, reports)
 
     def test_runtime_launcher_reuses_hash_and_rejects_mismatched_partition(self):
         entry, _, _ = self.entry()

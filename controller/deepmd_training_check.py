@@ -181,7 +181,9 @@ def main():
                       TORCH_EXTENSIONS_DIR=str(scratch / 'extensions'),
                       XDG_CACHE_HOME=str(scratch / 'cache'), CUDA_CACHE_PATH=str(scratch / 'cuda'),
                       TORCH_DISTRIBUTED_DEBUG='DETAIL')
-    os.environ.update(NCCL_SOCKET_IFNAME='lo', GLOO_SOCKET_IFNAME='lo')
+    # This standalone two-rank test has only local peers. IFNAME selects the
+    # socket interface but still permits NCCL to route a local GPU pair via IB.
+    os.environ.update(NCCL_IB_DISABLE='1', NCCL_SOCKET_IFNAME='lo', GLOO_SOCKET_IFNAME='lo')
     for name in ('triton', 'inductor', 'extensions', 'cache/torch/kernels', 'cuda'):
         (scratch / name).mkdir(parents=True, exist_ok=True)
     write('inventory.json', inventory())

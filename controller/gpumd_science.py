@@ -44,6 +44,23 @@ SITE_LIBRARIES = {
 THREADS = {"OMP_NUM_THREADS": "2", "DP_INTRA_OP_PARALLELISM_THREADS": "1",
            "DP_INTER_OP_PARALLELISM_THREADS": "1"}
 
+# The stable and indexed canonical-graph call signatures are incompatible.
+# Each pinned provider was compiled for the same target as its consumer.
+DP_SNAPSHOT = "master-2026-12-04-g4d5078832614-reb7e0498c946"
+DP_IMAGES = {
+    "4v100-avx512": "93939d980c0c36175cf2dae5bbc79b4e5721196850019ef5727ae51d1e1fe4bb",
+    "16v100-avx2": "77d5deafca9d7cbe42e29f1f5220d5d850b4f70c13233092b572fdf055f92189",
+    "8v100v0-avx512": "d4c5bdb48a394289576f6867e8f4a5645d56ce9b732fb61b5e5d1981ca25fbcd",
+}
+
+
+def needs_indexed_graph(repo, sha):
+    match = subprocess.run(["git", "--git-dir", str(repo), "grep", "-q", "-F",
+                            "DP_CANONICAL_INDEX32", sha, "--", "src/force"])
+    if match.returncode not in (0, 1):
+        match.check_returncode()
+    return match.returncode == 0
+
 
 def _unique(values):
     return list(dict.fromkeys(values))
@@ -87,6 +104,27 @@ def _site_roots(identity):
     return [CUDA, GCC, DEEPMD, PLUMED, mpi, NVHPC, NCCL, MODULE_ROOT, BLAS, LAPACK]
 
 
+def deepmd_libraries(prefix, environment):
+    root = environment.get("DEEPMD_ROOT")
+    if root not in (DEEPMD, str(prefix) + "/share/gpumd/deepmd"):
+        raise ValueError("unrecognized GPUMD DeePMD prefix")
+    libraries = dict(SITE_LIBRARIES)
+    if root != DEEPMD:
+        for name in ("libdeepmd_cc.so", "libdeepmd_c.so"):
+            libraries[name] = root + "/lib/" + name
+    return libraries
+
+
+def site_environment(environment):
+    env = environment.copy()
+    root = env["DEEPMD_ROOT"]
+    if root != DEEPMD:
+        env["LD_LIBRARY_PATH"] = ":".join(p for p in env["LD_LIBRARY_PATH"].split(":")
+                                         if p != root + "/lib")
+        env.update(DEEPMD_ROOT=DEEPMD, DP_BACKEND_PLUGIN_PATH=DEEPMD + "/lib")
+    return env
+
+
 def build_native_entry(identity, prefix, environment, ldd_reports, executables=COMMANDS):
     """Pure constructor from a canonical identity and observed build evidence.
 
@@ -105,13 +143,17 @@ def build_native_entry(identity, prefix, environment, ldd_reports, executables=C
         raise ValueError("environment must map strings to strings")
     if tuple(executables) != COMMANDS:
         raise ValueError("delivery requires exactly the installed gpumd, nep and gnep commands")
-    if not isinstance(ldd_reports, dict) or set(ldd_reports) != set(COMMANDS) | set(SITE_LIBRARIES):
+    libraries = deepmd_libraries(prefix, environment)
+    if not isinstance(ldd_reports, dict) or set(ldd_reports) != set(COMMANDS) | set(libraries):
         raise ValueError("complete command and site-library ldd evidence is required")
     roots = _site_roots(identity)
     mpi = roots[4]
-    expected = {"CUDA_HOME": CUDA, "CUDA_PATH": CUDA, "DEEPMD_ROOT": DEEPMD,
+    deepmd = environment["DEEPMD_ROOT"]
+    expected = {"CUDA_HOME": CUDA, "CUDA_PATH": CUDA, "DEEPMD_ROOT": deepmd,
                 "PLUMED_KERNEL": SITE_LIBRARIES["libplumedKernel.so"],
                 "DP_CUDA_INFER": "2", **THREADS}
+    if deepmd != DEEPMD:
+        expected["DP_BACKEND_PLUGIN_PATH"] = deepmd + "/lib"
     for key, value in expected.items():
         if environment.get(key) != value:
             raise ValueError(f"verified site environment differs at {key}")
@@ -140,11 +182,13 @@ def build_native_entry(identity, prefix, environment, ldd_reports, executables=C
         return value
 
     library_paths = _unique(approved(value) for value in environment.get("LD_LIBRARY_PATH", "").split(":"))
-    for required in (DEEPMD + "/lib", PLUMED + "/lib", BLAS, LAPACK, mpi + "/lib"):
+    for required in (deepmd + "/lib", DEEPMD + "/lib", PLUMED + "/lib", BLAS, LAPACK, mpi + "/lib"):
         if required not in library_paths:
             raise ValueError("required site library directory is absent: " + required)
     resolved = {name: [approved(path) for path in parse_ldd(report)]
                 for name, report in ldd_reports.items()}
+    if deepmd != DEEPMD:
+        check_deepmd_resolution(resolved, deepmd)
     # Complete ldd can resolve via an ELF RPATH, not LD_LIBRARY_PATH. Preserve
     # its real parent too, so downstream runtime dlopen can find the same ABI.
     library_paths = _unique([*library_paths,
@@ -162,6 +206,15 @@ def build_native_entry(identity, prefix, environment, ldd_reports, executables=C
                          "set": settings}}
     # Do not weaken the public whitelist for unsupported GPUMD variables.
     return validate_native_entry(entry)
+
+
+def check_deepmd_resolution(resolved, deepmd):
+    if deepmd + "/lib/libdeepmd_cc.so" not in resolved["gpumd"]:
+        raise ValueError("GPUMD did not load its packaged DeePMD ABI")
+    for paths in resolved.values():
+        if any(Path(p).name.startswith("libdeepmd") and str(Path(p).parent) != deepmd + "/lib"
+               for p in paths):
+            raise ValueError("mixed DeePMD libraries")
 
 
 def _regular(path, *, executable=False):
@@ -310,6 +363,23 @@ def inspect(prefix, identity=None, environment=None):
         if name == "gpumd" and not {"libdeepmd_cc.so", "libcublas.so.12", "libcusolver.so.11", "libcufft.so.11"} <= needed:
             raise ValueError("GPUMD baseline CUDA/DeepMD features missing")
         report[name] = {"sha256": sha(binary), "needed": sorted(needed), "readelf": dynamic, "ldd": dependencies}
+    environment = dict(os.environ if environment is None else environment)
+    sdk = prefix / "share/gpumd/deepmd"
+    if sdk.is_dir():
+        if environment.get("DP_BACKEND_PLUGIN_PATH") != str(sdk / "lib"):
+            raise ValueError("GPUMD backend plugin search path differs from the packaged SDK")
+        plugin_reports = {}
+        for name in ("libdeepmd_backend_pt.so", "libdeepmd_backend_ptexpt.so", "libdeepmd_op_pt.so"):
+            output = subprocess.check_output(["ldd", sdk / "lib" / name], text=True, env=environment)
+            # Torch's private RPATHs can contain '..'. Keep that dependency
+            # tree diagnostic, without exporting its search paths into GPUMD.
+            if "not found" in output:
+                raise ValueError("missing DeePMD plugin dependency in " + name)
+            for library, path in re.findall(r"^\s*(libdeepmd\S*) => (\S+)", output, re.MULTILINE):
+                if Path(path).resolve(strict=True) != (sdk / "lib" / library).resolve(strict=True):
+                    raise ValueError("mixed DeePMD plugin libraries in " + name)
+            plugin_reports[name] = output
+        report["gpumd"]["deepmd_plugins_ldd"] = plugin_reports
     jit_sources(prefix)
     copied = prefix / "share/sai/portability"
     energy, force = xyz(copied / "dump.xyz")
@@ -327,12 +397,11 @@ def inspect(prefix, identity=None, environment=None):
         if (identity["software"] != "gpumd" or str(prefix) != identity["install_prefix"] or
                 prefix.resolve(strict=True) != prefix or prefix.is_symlink()):
             raise ValueError("GPUMD prefix must match its canonical release identity")
-        environment = dict(os.environ if environment is None else environment)
         for compiler, expected in (("nvcc", CUDA + "/bin/nvcc"), ("gcc", GCC + "/bin/gcc")):
             if shutil.which(compiler, path=environment.get("PATH")) != expected:
                 raise ValueError("JIT compiler differs from verified site dependency: " + compiler)
         ldd_reports = {name: result["ldd"] for name, result in report.items()}
-        for name, path in SITE_LIBRARIES.items():
+        for name, path in deepmd_libraries(prefix, environment).items():
             if not Path(path).is_file():
                 raise ValueError("missing site dependency: " + path)
             ldd_reports[name] = subprocess.check_output(
@@ -362,6 +431,9 @@ def inspect(prefix, identity=None, environment=None):
         write_manifests([entry])
     else:
         entry = validate_native_entry(json.loads(_regular(prefix / "share/sai/native-entry.json").read_text()))
+        deepmd = entry["runtime"]["set"]["DEEPMD_ROOT"]
+        if deepmd != DEEPMD:
+            check_deepmd_resolution({name: parse_ldd(row["ldd"]) for name, row in report.items()}, deepmd)
         if entry["identity"]["install_prefix"] != str(prefix):
             raise ValueError("installed native entry differs from its prefix")
         if read_installed_manifests([entry]) != inventory([entry]):
@@ -851,7 +923,7 @@ def run(prefix, task, repeat_source=None):
         # outputs must never survive as evidence for a new invocation.
         clear_previous_outputs(dest)
         executable = (prefix if mode == "candidate" else BASELINE) / "bin" / name
-        environment = os.environ.copy()
+        environment = site_environment(os.environ) if mode == "baseline" else os.environ.copy()
         environment["GPUMD_SRC"] = str((prefix / "share/gpumd/src") if mode == "candidate" else (BASELINE / "src"))
         start = time.monotonic()
         with (dest / "run.log").open("w") as log:
@@ -1003,7 +1075,7 @@ def run(prefix, task, repeat_source=None):
         shutil.copytree(inputs / "deepmd", deepmd)
         with (deepmd / "model-generation.log").open("w") as log:
             subprocess.run([os.environ["DEEPMD_PYTHON"], str(Path(__file__).with_name("gpumd_deepmd_probe.py")), deepmd],
-                           check=True, timeout=900, stdout=log, stderr=subprocess.STDOUT)
+                           env=site_environment(os.environ), check=True, timeout=900, stdout=log, stderr=subprocess.STDOUT)
     reference = json.loads((deepmd / "reference.json").read_text())
     for mode in ("candidate", "baseline"):
         result, _ = execute("deepmd", "gpumd", deepmd, mode)
