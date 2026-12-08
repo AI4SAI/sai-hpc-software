@@ -44,6 +44,9 @@ class SolverInstallerTests(unittest.TestCase):
             (tree / 'lib').mkdir(parents=True)
             (tree / 'lib/version').write_bytes(key.encode())
             (tree / 'lib/link').symlink_to('version')
+        record = self.package / 'mumps/share/sai/BUILD-INFO.txt'
+        record.parent.mkdir(parents=True)
+        record.write_text('MUMPS fixture: CPU MPI/OpenMP, MKL LP64; no numerical acceptance.\n')
         # TemporaryDirectory starts at 0700; model a shared, readable installation.
         for path in [self.root, *self.root.rglob('*')]:
             if not path.is_symlink():
@@ -100,6 +103,31 @@ class SolverInstallerTests(unittest.TestCase):
         (self.module.PREFIXES['mumps'] / 'lib/version').write_bytes(b'tampered')
         with self.assertRaisesRegex(ValueError, 'mismatch'):
             self.module.preflight(self.package, installed=True)
+
+    def test_mumps_static_record_and_module_help(self):
+        self.deploy()
+        record = self.module.PREFIXES['mumps'] / 'share/sai/BUILD-INFO.txt'
+        self.assertTrue(record.is_file())
+        text = self.module.MODULES['mumps'].read_text()
+        descriptions = [line for line in text.splitlines() if line.startswith('module-whatis ')]
+        self.assertEqual(len(descriptions), 1)
+        for required in ('MUMPS 5.9.2', 'Features:', 'CPU MPI/OpenMP', 'MKL LP64'):
+            self.assertIn(required, descriptions[0])
+        self.assertIn('proc ModulesHelp', text)
+        self.assertIn(str(record), text)
+        # An older package cannot publish help pointing to an absent record,
+        # even if its remaining files match its own manifest exactly.
+        del self.release['files']['mumps']['share/sai/BUILD-INFO.txt']
+        (self.package / 'mumps/share/sai/BUILD-INFO.txt').unlink()
+        record.unlink()
+        (self.package / 'release.json').write_text(json.dumps(self.release))
+        for mode in ('check', 'install', 'verify'):
+            error = io.StringIO()
+            with self.subTest(mode=mode), redirect_stderr(error):
+                with self.assertRaises(SystemExit) as raised:
+                    self.run_mode(mode)
+            self.assertEqual(raised.exception.code, 1)
+            self.assertIn('Missing MUMPS static build record', error.getvalue())
 
     def test_cli_check_install_verify_and_repeat(self):
         output = io.StringIO()

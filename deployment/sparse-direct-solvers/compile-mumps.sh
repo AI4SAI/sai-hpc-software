@@ -98,3 +98,22 @@ for library in "$payload"/lib/*.so; do
     exit 2
   fi
 done
+{
+  printf 'MUMPS 5.9.2\nFeatures: CPU MPI/OpenMP sparse direct solver; s/d/c/z shared libraries, PORD, MKL LP64.\n'
+  printf 'Source: https://mumps-solver.org/MUMPS_5.9.2.tar.gz\nSource SHA256: %s\n' "$source_sha"
+  printf 'Install prefix: %s\noneMKL prefix: %s\n' "$prefix" "$mkl_prefix"
+  printf '\nRequested dependency modules:\n'
+  printf '  %s\n' "${dependency_modules[@]}" "$mkl_module" "$mpi_module"
+  printf '\nLoaded modules:\n'
+  module -t list 2>&1
+  printf '\nC MPI wrapper: %s\n%s\n' "$(command -v mpicc)" "$cc_version"
+  mpicc --showme
+  printf '\nFortran MPI wrapper: %s\n%s\n' "$(command -v mpifort)" "$fc_version"
+  mpifort --showme
+  printf '\nExact build flags and link dependencies (Makefile.inc):\n'
+  cat "$source_dir/Makefile.inc"
+  printf '\nBuild checks: exported solver symbols and ldd -r dependency resolution.\n'
+  printf 'No numerical, performance or partition acceptance is supplied by this recipe.\n'
+  printf 'CPU-only build; GPU offloading is not enabled. This is not the four-partition SIF delivery.\n'
+} > "$payload/share/sai/BUILD-INFO.txt"
+chmod 644 "$payload/share/sai/BUILD-INFO.txt"

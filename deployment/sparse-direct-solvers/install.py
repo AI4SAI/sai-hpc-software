@@ -110,7 +110,12 @@ def module_text(component):
     if component == 'pypardiso':
         return (f'setenv PYPARDISO_MKL_RT {{{MKL_PREFIX}/lib/libmkl_rt.so.2}}\n'
                 f'prepend-path PYTHONPATH {{{root}}}\n')
-    return ('#%Module1.0\nmodule-whatis {MUMPS 5.9.2, MPI and MKL LP64}\nconflict MUMPS\n'
+    return ('#%Module1.0\n'
+            'module-whatis {MUMPS 5.9.2; Features: CPU MPI/OpenMP sparse direct solver; '
+            's/d/c/z shared libraries, PORD, MKL LP64}\n'
+            'proc ModulesHelp { } {\n'
+            f'    puts stderr {{Static build and dependency record: {root}/share/sai/BUILD-INFO.txt}}\n'
+            '}\nconflict MUMPS\n'
             + ''.join(f'depends-on {{{module}}}\n' for module in DEPENDENCIES)
             + f'setenv MUMPS_DIR {{{root}}}\nsetenv MUMPS_ROOT {{{root}}}\n'
             + f'prepend-path CPATH {{{root}/include}}\n'
@@ -172,6 +177,8 @@ def preflight(package, installed=False):
     for component, destination in PREFIXES.items():
         directories(destination)
         expected = release['files'][component]
+        if component == 'mumps' and expected.get('share/sai/BUILD-INFO.txt', {}).get('kind') != 'file':
+            raise ValueError('Missing MUMPS static build record in release manifest.')
         if not expected or inventory(destination if installed else package / component) != expected:
             raise ValueError(f'File, link or mode mismatch: {component}')
         if not installed and destination.exists() and inventory(destination) != expected:
