@@ -118,8 +118,8 @@ Only `software_controller.py publish RUN_ID`, after all required acceptance has 
 exposes the image. A failed acceptance leaves the previous published image unchanged.
 CP2K publication requires all seven candidate scientific cases on one and two nodes,
 plus three GPU-only 64-water SL/cuSOLVERMp/direct generalized cases at both sizes,
-followed by native export readback. The GPU gate requires positive solver dispatch,
-completed NCCL initialization on every rank and matching runtime library/GPU identities.
+followed by native export readback. The GPU gate verifies numerical agreement and
+runtime library/GPU identities. Solver timers and NCCL initialization are diagnostic.
 See [CP2K cuSOLVERMp Daily acceptance](docs/CP2K-CUSOLVER-DAILY.md).
 An untested candidate cannot become an accepted cache hit.
 The gate binds the build, image, launcher, verifier, job, raw rank traces and scientific

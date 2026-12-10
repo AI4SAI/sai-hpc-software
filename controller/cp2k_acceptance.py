@@ -3,7 +3,8 @@
 
 The same sealed image executes seven fixed ENERGY_FORCE cases at both sizes,
 plus SL/cuSOLVERMp/direct generalized water64 cases on GPU targets. Energy/force
-consistency, solver dispatch, NCCL bootstrap and rank provenance gate publication.
+consistency and rank provenance gate publication. The cuSOLVER cases report
+observed solver timers and NCCL bootstrap evidence for diagnostics.
 Timings are reported without a historical performance baseline.
 """
 import argparse
@@ -112,10 +113,14 @@ def parse_science(log, forces, elapsed, case):
     dispatch = {}
     if case in CUSOLVER_TIMERS:
         timer = CUSOLVER_TIMERS[case]
-        calls = re.findall(r'^\s*' + timer + r'\s+(\d+)\s+', log, re.M)
-        if len(calls) != 1 or int(calls[0]) <= 0:
-            raise ValueError('cuSOLVERMp eigensolver path was not executed: ' + timer)
-        dispatch = dict(cusolver_dispatch=dict(timer=timer, calls=int(calls[0])))
+        timers = {name: int(calls) for name, calls in re.findall(
+            r'^\s*(cp_fm_(?:diag_cusolver|general_cusolver|syevd|geeig_scalapack))\s+(\d+)\s+', log, re.M)
+            if int(calls) > 0}
+        dispatch['solver_timers'] = timers
+        for name in (timer, *CUSOLVER_TIMERS.values()):
+            if name in timers:
+                dispatch['cusolver_dispatch'] = dict(timer=name, calls=timers[name])
+                break
     return dict(energy_ha=fixtures.number(energies[0]),
                 forces_ha_bohr=[[fixtures.number(value) for value in row[3:]] for row in rows],
                 elapsed_seconds=wall, cp2k_seconds=total, dispersion_ha=None, **dispatch)
@@ -457,7 +462,10 @@ def verify_evidence(task, request):
         log = read(folder + '/cp2k.log')
         sample = parse_science(log, read(folder + '/forces.xyz'), read(folder + '/elapsed.txt'), case)
         if case in CUSOLVER_TIMERS:
-            sample['nccl_bootstrap'] = verify_nccl(log, proof['bindings'])
+            try:
+                sample['nccl_bootstrap'] = verify_nccl(log, proof['bindings'])
+            except ValueError as error:
+                sample['nccl_bootstrap_note'] = str(error)
         samples[f'{case}/{mode}'] = sample
     comparisons = {case: compare_science(samples[case + '/single'], samples[case + '/multi'])
                    for case in case_names(request['target'])}

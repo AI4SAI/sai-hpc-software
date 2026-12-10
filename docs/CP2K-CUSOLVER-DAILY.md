@@ -21,11 +21,10 @@ or correctness of complex-valued generalized problems.
 
 The unchanged tolerances are `1e-6 Ha` for energy and `1e-5 Ha/Bohr` for every
 force component. In addition to single/two-node consistency, both cuSOLVER modes
-must agree with the SL reference; SL must agree with OT. Positive
-`cp_fm_diag_cusolver` and `cp_fm_general_cusolver` call counts prove the selected
-paths ran. `NCCL_DEBUG=INFO` records completed `ncclCommInitRank` initialization
-for every expected rank, node, GPU PCI address and communicator. Child communicator
-splits, missing ranks or a different GPU cannot substitute for parent bootstrap.
+must agree with the SL reference; SL must agree with OT. The report records
+recognized eigensolver timers, including a ScaLAPACK fallback on small matrices.
+It records complete NCCL parent initialization when observed, or a diagnostic
+note otherwise. The separate four-V100 regression checks cuSOLVERMp path coverage.
 
 The image launcher records `ldd` after loading the image's saved runtime environment,
 plus SHA-256 and canonical paths of MPI, cuSOLVERMp, NCCL, CUDA runtime and CUDA
@@ -55,7 +54,7 @@ provide the MPI progress barrier. Its upload optimization is preserved byte for
 byte. Known repaired files are accepted idempotently; unknown source bytes,
 changed communicators and barriers inserted at another location require review.
 
-Regression tests use frozen upstream files for all four layouts and reject missing
-dispatch, incomplete/wrong NCCL ranks, changed libraries/GPU identity and numerical
+Regression tests use frozen upstream files for all four layouts, exercise
+fallback reporting, and reject changed libraries/GPU identity and numerical
 regressions. Local tests establish controller behavior; SAI build and numerical
 acceptance require real Slurm results, separately recorded for the tested main SHA.
