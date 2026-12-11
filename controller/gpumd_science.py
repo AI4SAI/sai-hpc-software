@@ -263,6 +263,15 @@ def model_dimensions(model_path):
     return dimensions
 
 
+def gnep_training_fixture(source):
+    paths = ("tests/pytest/fixtures/training/train.xyz", "tests_pytest/fixtures/training/train.xyz")
+    for relative in paths:
+        candidate = source / relative
+        if candidate.is_file():
+            return candidate
+    raise ValueError("missing upstream GNEP training fixture; expected " + " or ".join(paths))
+
+
 def prepare(source, destination):
     """Keep parity fixtures stable; train/JIT/GNEP use the resolved source.
 
@@ -270,6 +279,7 @@ def prepare(source, destination):
     programs must receive the same previously accepted potential and gold
     arrays for a meaningful numerical and throughput comparison.
     """
+    gradient_training = gnep_training_fixture(source)
     destination.mkdir(parents=True)
     static = destination / "static"
     static.mkdir()
@@ -316,7 +326,7 @@ def prepare(source, destination):
     (training / "nep.in").write_text(TRAIN_CONFIG.format(**model_dimensions(training / "nep.txt")))
     gradient = destination / "gnep"
     gradient.mkdir()
-    shutil.copyfile(source / "tests_pytest/fixtures/training/train.xyz", gradient / "train.xyz")
+    shutil.copyfile(gradient_training, gradient / "train.xyz")
     (gradient / "gnep.in").write_text("type 3 Ba Ti O\ncutoff 8 4\nn_max 4 4\nbasis_size 8 8\nl_max 4\nneuron 30\nlambda_v 0\nbatch 4\nepoch 2\nseed 20260831\n")
     deepmd = destination / "deepmd"
     deepmd.mkdir()
