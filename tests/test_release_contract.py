@@ -73,6 +73,76 @@ class BuildAttemptTests(unittest.TestCase):
         self.assertFalse(result["build"])
         self.assertEqual(result["skipped"][0]["previous_run"], "old-failed")
 
+    def test_other_software_history_does_not_require_registration(self):
+        trial = dict(self.identity(), software="trial-solver")
+        histories = (
+            ("request.json", {"identity": trial}),
+            ("request.json", {"delivery": {"identity": trial}}),
+            ("request.json", {"delivery": {"identities": {"trial-solver": trial},
+                "plan": {"triggers": [{"software": "trial-solver"}]}}}),
+            ("input/build-attempt.json", {"schema": 1, "run_id": "trial", "build": True,
+                                          "identities": [trial]}),
+        )
+        for relative, data in histories:
+            with self.subTest(history=data), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                history = root / "runs/trial" / relative
+                history.parent.mkdir(parents=True)
+                history.write_text(json.dumps(data))
+                identity = self.identity()
+                result = contract.claim_build(root, [identity], "new")
+                self.assertEqual(result["identities"], [identity])
+                duplicate = contract.claim_build(root, [identity], "duplicate")
+                self.assertEqual(duplicate["skipped"], [{"identity": identity, "previous_run": "new"}])
+                with self.assertRaisesRegex(ValueError, "unregistered software"):
+                    contract.claim_build(root, [trial], "unregistered-request")
+
+    def test_mixed_history_and_batch_keep_deduplication_retry_and_resume(self):
+        old = self.identity(layout_schema=1)
+        current = self.identity("qe")
+        trial = dict(self.identity(), software="trial-solver")
+        legacy = self.root / "runs/legacy/request.json"
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text(json.dumps({"delivery": {
+            "identities": {"trial-solver": trial, "abacus": old},
+            "plan": {"triggers": [{"software": "trial-solver"}, {"software": "abacus"}]}}}))
+        receipt = self.root / "runs/mixed/input/build-attempt.json"
+        receipt.parent.mkdir(parents=True)
+        receipt.write_text(json.dumps({"schema": 1, "run_id": "mixed", "build": True,
+                                       "identities": [trial, current]}))
+        # Recipe/layout changes still do not retry an already attempted source.
+        requested = [self.identity(recipe_sha256="c" * 64), current,
+                     self.identity("cp2k"), self.identity("gpumd", "development")]
+        result = contract.claim_build(self.root, requested, "batch")
+        self.assertEqual(result["identities"], requested[2:])
+        self.assertEqual(result["skipped"], [
+            {"identity": requested[0], "previous_run": "legacy"},
+            {"identity": current, "previous_run": "mixed"}])
+        # A release-only partial claim can reattach to its frozen selection.
+        release_only = [*requested[:2], self.identity("cp2k", target="16v100-avx2")]
+        frozen = contract.claim_build(self.root, release_only, "frozen")
+        self.assertEqual(frozen["identities"], release_only[2:])
+        self.assertEqual(contract.claim_build(self.root, release_only, "frozen", resume=True), frozen)
+        with self.assertRaisesRegex(ValueError, "frozen request"):
+            contract.claim_build(self.root, [current], "frozen", resume=True)
+        retry = contract.claim_build(self.root, requested, "retry", retry=True)
+        self.assertEqual(retry["identities"], requested)
+        self.assertEqual(retry["skipped"], [])
+        self.assertEqual(contract.claim_build(self.root, requested, "retry", retry=True, resume=True), retry)
+
+    def test_only_requested_software_history_is_identity_validated(self):
+        history = self.root / "runs/other/request.json"
+        history.parent.mkdir(parents=True)
+        other = dict(self.identity("cp2k"), install_prefix="/external-layout/cp2k")
+        history.write_text(json.dumps({"identity": other}))
+        self.assertTrue(contract.claim_build(self.root, [self.identity()], "abacus")["build"])
+        with self.assertRaisesRegex(ValueError, "canonical delivery contract"):
+            contract.claim_build(self.root, [self.identity("cp2k")], "cp2k")
+        for malformed in (None, {}, dict(other, software=None)):
+            history.write_text(json.dumps({"identity": malformed}))
+            with self.subTest(identity=malformed), self.assertRaises(ValueError):
+                contract.claim_build(self.root, [self.identity("cp2k")], "malformed")
+
     def test_md_records_only_primary_not_companion_and_deduplicates_pair(self):
         primary, companion = self.identity("deepmd-kit", "prerelease"), self.identity("lammps")
         task = self.root / "runs/old-md"

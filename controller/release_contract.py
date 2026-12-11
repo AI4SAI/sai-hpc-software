@@ -56,8 +56,9 @@ def claim_build(root, identities, run_id, *, retry=False, resume=False):
 
     Development always builds. Releases are attempted once per ref/SHA/target,
     even after failure; retry is explicit. Preserve receipts in existing task
-    directories and also recognize pre-policy build requests. MD companions do
-    not count as independent triggers. One short lock prevents duplicate claims.
+    directories and also recognize pre-policy build requests. Only requested
+    software participates in the history lookup. MD companions do not count as
+    independent triggers. One short lock prevents duplicate claims.
     """
     root = Path(root)
     run_id = safe_name(run_id)
@@ -98,6 +99,7 @@ def claim_build(root, identities, run_id, *, retry=False, resume=False):
                 return recorded
             raise ValueError("run already claimed; retry with a new run id")
         prior = {}
+        requested_software = {identity["software"] for identity in identities}
         fields = ("software", "track", "source_ref", "source_sha", "target")
         if any(identity["track"] != "development" for identity in identities) and not retry:
             for task in sorted((root / "runs").iterdir()):
@@ -130,6 +132,11 @@ def claim_build(root, identities, run_id, *, retry=False, resume=False):
                 else:
                     continue  # Pre-identity requests cannot identify a release.
                 for source in sources:
+                    # The shared runs directory also holds other software's
+                    # trials, whose identity contracts are not ours to validate.
+                    if (isinstance(source, dict) and isinstance(source.get("software"), str)
+                            and source["software"] not in requested_software):
+                        continue
                     source = validate_identity(source)
                     prior[tuple(source[key] for key in fields)] = task.name
         selected, skipped = [], []
