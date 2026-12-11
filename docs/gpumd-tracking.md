@@ -112,6 +112,17 @@ distribution is CPU-only. This GPUMD integration uses a PyTorch model in the
 DeepMD execution test and does not claim TensorFlow GPU support. PLUMED is an
 additional GPUMD feature; the inspected site GPUMD did not enable it.
 
+Build containers bind the site's `/usr` read-only while retaining the minimal
+image's `/etc`. Consequently, `/usr/bin/awk -> /etc/alternatives/awk` can dangle,
+even when the host has a working awk. This disabled upstream's CUDA detection
+and NEP JIT header generation in [daily run 48622874297](https://github.com/AI4SAI/sai-hpc-software/actions/runs/48622874297).
+The GPUMD recipe now selects an existing `/usr/bin/gawk`, `mawk`, or working
+`awk`, checks it against the actual `nvcc --version` output, and exposes it as
+`awk` on the same build shell's PATH. The provider checksum is recorded in
+`share/sai/awk-build-tool.sha256`. This follows the ELPA recipe's build-local
+tool pattern: the alias remains in the disposable overlay and is absent from
+the installed runtime environment. Upstream GPUMD source remains unchanged.
+
 ## Acceptance and benchmark gate
 
 No module or `current.sif` is published until all required checks pass:
