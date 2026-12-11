@@ -26,26 +26,6 @@ libraries='-lcublas -lcusolver -lcufft -ldeepmd_cc -ldeepmd_c -lplumed -lplumedK
 executables=(gpumd nep)
 if grep -q '^gnep:' makefile; then executables+=(gnep); fi
 mkdir -p "$INSTALL_PREFIX/bin" "$INSTALL_PREFIX/share/sai" "$INSTALL_PREFIX/share/gpumd/src"
-# /usr is mounted read-only, but the minimal image has no host alternatives
-# database: /usr/bin/awk can be a dangling /etc/alternatives/awk symlink.
-# Like cp2k_elpa.sh, expose an existing distro provider only to this build.
-# Upstream make invokes literal awk; AWK alone does not repair its PATH.
-tools=/workspace/gpumd-build-tools
-mkdir "$tools"
-nvcc_version=$(nvcc --version)
-for candidate in /usr/bin/gawk /usr/bin/mawk /usr/bin/awk; do
-  if [[ -x "$candidate" ]] && \
-     cuda_release=$(printf '%s\n' "$nvcc_version" | "$candidate" '/release/ { print $5 }') && \
-     [[ "$cuda_release" =~ ^[0-9]+\.[0-9]+,?$ ]]; then
-    ln -s "$candidate" "$tools/awk"
-    break
-  fi
-done
-[[ -x "$tools/awk" ]] || { echo 'GPUMD requires an awk provider that can parse nvcc --version' >&2; exit 2; }
-export PATH="$tools:$PATH"
-sha256sum "$candidate" > "$INSTALL_PREFIX/share/sai/awk-build-tool.sha256"
-printf 'GPUMD_BUILD_AWK provider=%s cuda_release=%s\n' "$candidate" "$cuda_release"
-# The alias stays in the build overlay, outside the installed runtime PATH.
 printf '%s\n' "CFLAGS=$flags" "INC=$includes" "LDFLAGS=$links" "LIBS=$libraries" \
   > "$INSTALL_PREFIX/share/sai/build-options.txt"
 make -j "$BUILD_JOBS" "CC=nvcc" "CFLAGS=$flags" "INC=$includes" \
