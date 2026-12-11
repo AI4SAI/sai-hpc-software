@@ -70,6 +70,20 @@ class PolicyTests(unittest.TestCase):
         self.assertNotIn("--writable", argv)
         self.assertNotIn("--writable-tmpfs", argv)
 
+    def test_system_tool_directories_preserve_alternatives_and_image_configuration(self):
+        argv = policy.container_command("/home/u/base.sif", ["/bin/sh"],
+            extra_binds=(("/etc/alternatives", "/etc/alternatives"), ("/usr/bin", "/bin")))
+        binds = [argv[i + 1] for i, value in enumerate(argv) if value == "--bind"]
+        for binding in ("/usr:/usr:ro", "/usr/bin:/bin:ro", "/sbin:/sbin:ro",
+                        "/lib:/lib:ro", "/lib64:/lib64:ro", "/etc/alternatives:/etc/alternatives:ro"):
+            self.assertEqual(binds.count(binding), 1, binding)
+        destinations = [binding.split(":")[1] for binding in binds]
+        for private in ("/etc", "/opt", "/opt/apps", "/home", "/tmp", "/workspace"):
+            self.assertNotIn(private, destinations)
+        # Tools are made available as directories, never per-command mounts.
+        self.assertNotIn("/usr/bin/awk", destinations)
+        self.assertNotIn("/bin/sh", destinations)
+
     def test_identifiers(self):
         for value in (".", "..", "../x", "a/b", "x\n#SBATCH", "x;touch", "-evil", ""):
             with self.assertRaises(ValueError):

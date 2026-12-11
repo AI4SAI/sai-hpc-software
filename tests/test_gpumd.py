@@ -102,6 +102,49 @@ class GpumdContractTests(unittest.TestCase):
             science.stage_md_model(root / 'inputs', case)
             self.assertEqual((case / 'nep.txt').read_text(), 'independently trained GNEP model\n')
 
+    def test_prepare_preserves_training_fixture_in_both_upstream_layouts(self):
+        layouts = ("tests/pytest/fixtures/training/train.xyz", "tests_pytest/fixtures/training/train.xyz")
+        frame = b'1\nProperties=species:S:1:pos:R:3\nBa 0 0 0\n'
+        for layout in layouts:
+            with self.subTest(layout=layout), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / 'source'
+                fixture = source / layout
+                fixture.parent.mkdir(parents=True)
+                fixture.write_bytes(frame)
+                examples = source / 'examples/nep_train'
+                examples.mkdir(parents=True)
+                (examples / 'nep.txt').write_text('nep4 1 Ba\nbasis_size 8 8\nl_max 4\n')
+                (examples / 'nep.restart').write_text('unchanged restart\n')
+                (examples / 'train.xyz').write_bytes(frame)
+                deepmd = source / 'examples/gpumd_dp_pytorch'
+                deepmd.mkdir()
+                (deepmd / 'model.xyz').write_bytes(frame)
+                force = source / 'src/force'
+                force.mkdir(parents=True)
+                (force / 'force.cu').write_text('// legacy NEP reader\n')
+                destination = root / 'cases'
+                science.prepare(source, destination)
+                self.assertEqual((destination / 'gnep/train.xyz').read_bytes(), frame)
+                self.assertEqual((destination / 'training/nep.restart').read_bytes(),
+                                 (examples / 'nep.restart').read_bytes())
+                reference = json.loads((ROOT / 'controller/gpumd_reference_cases.json').read_text())
+                for name, record in reference['files'].items():
+                    self.assertEqual((destination / name).read_bytes(), record['text'].encode())
+
+    def test_training_fixture_prefers_current_layout_and_reports_missing_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            paths = [source / name for name in ('tests/pytest/fixtures/training/train.xyz',
+                                                'tests_pytest/fixtures/training/train.xyz')]
+            with self.assertRaisesRegex(ValueError, 'missing upstream GNEP training fixture.*tests/pytest/.*tests_pytest/'):
+                science.prepare(source, source / 'cases')
+            self.assertFalse((source / 'cases').exists())
+            for path in paths:
+                path.parent.mkdir(parents=True)
+                path.write_text('same pinned fixture\n')
+            self.assertEqual(science.gnep_training_fixture(source), paths[0])
+
     def test_indexed_dp_build_pins_only_its_target_image(self):
         for target, digest in science.DP_IMAGES.items():
             args = argparse.Namespace(software="gpumd", target=target, run_id="gpumd-test",

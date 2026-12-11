@@ -31,7 +31,10 @@ TARGETS = {
         "cuda_arch": "80", "cpu_arch": "x86-64-v3",
     },
 }
-DEPENDENCIES = ("/usr", "/sbin", "/lib", "/lib64", "/opt/devtools", "/opt/modules")
+# SAI's host uses merged /usr. Keep its system tools, absolute /bin paths and
+# alternatives links together; the minimal image's /bin contains only bash/sh
+# and its /etc intentionally retains image configuration, not the host's.
+DEPENDENCIES = ("/usr", "/sbin", "/lib", "/lib64", "/etc/alternatives", "/opt/devtools", "/opt/modules")
 HPCX_ROOT = "/opt/devtools/nvidia/hpc_sdk/Linux_x86_64/26.3/comm_libs/12.9/hpcx/hpcx-2.25.1"
 HCOLL_BUILD_PREFIX = "/opt/mellanox/hcoll"
 SAI_PROJECT_ROOT = Path('/org/org-open-sai/proj-sai-hpc-software')
@@ -146,6 +149,7 @@ def container_command(image, command, *, overlay=None, control=None, repository=
         args += ["--nv"]
     for path in DEPENDENCIES:
         args += ["--bind", f"{path}:{path}:ro"]
+    args += ["--bind", "/usr/bin:/bin:ro"]
     for path in extra_binds:
         if isinstance(path, (tuple, list)):
             source, destination = path
@@ -157,7 +161,11 @@ def container_command(image, command, *, overlay=None, control=None, repository=
             raise ValueError("broad /opt/apps bind would hide final-prefix installations")
         if any(c in str(source) for c in ":,\n") or any(c in destination for c in ":,\n"):
             raise ValueError("unsafe bind source")
-        args += ["--bind", f"{source}:{destination}:ro"]
+        binding = f"{source}:{destination}:ro"
+        # Older callers explicitly supplied these system directories. Preserve
+        # their API while emitting each identical read-only bind only once.
+        if binding not in args:
+            args += ["--bind", binding]
     args += ["--bind", "/etc/profile.d/lmod.sh:/etc/profile.d/lmod.sh:ro"]
     if Path("/etc/lmod").is_dir():
         args += ["--bind", "/etc/lmod:/etc/lmod:ro"]

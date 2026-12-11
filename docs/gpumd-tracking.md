@@ -112,6 +112,16 @@ distribution is CPU-only. This GPUMD integration uses a PyTorch model in the
 DeepMD execution test and does not claim TensorFlow GPU support. PLUMED is an
 additional GPUMD feature; the inspected site GPUMD did not enable it.
 
+The shared container policy mounts the host system tool directories read-only,
+including `/usr/bin` at `/bin` for SAI's merged `/usr` layout and the complete
+`/etc/alternatives` directory. Binding `/usr` alone leaves absolute tool paths
+and alternatives symlinks incomplete in the minimal image. This caused
+upstream GPUMD's awk-based CUDA detection to skip NEP JIT header generation in
+[daily run 48622874297](https://github.com/AI4SAI/sai-hpc-software/actions/runs/48622874297).
+The shared directory mounts cover builds, exports and verification using
+`remote_controller.container_command`; the rest of the image's `/etc` and its
+installed applications remain intact. GPUMD source and its Makefile are unchanged.
+
 ## Acceptance and benchmark gate
 
 No module or `current.sif` is published until all required checks pass:
