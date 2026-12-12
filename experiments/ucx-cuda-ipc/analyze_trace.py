@@ -43,7 +43,7 @@ class Allocation:
     buffer_id: int
 
 
-def read_events(path, process, exports):
+def read_events(path, process, exports, owners):
     events = []
     pending = None
     with path.open(encoding="utf-8") as stream:
@@ -59,6 +59,11 @@ def read_events(path, process, exports):
                     raise ValueError(f"process {process}, line {number}: missing handle")
                 events.append(event)
                 pending = event if op == "export" and not event.result else None
+                if pending:
+                    source = (process, *pending.scope)
+                    if owners.setdefault(pending.handle, source) != source:
+                        # Even an exporter without a range makes attribution ambiguous.
+                        exports[pending.handle] = None
             elif line.lstrip().startswith("exported_range"):
                 span = RANGE.fullmatch(line)
                 if not span or pending is None:
@@ -131,7 +136,8 @@ def analyze_process(events, process, exports):
 
 def analyze(directory):
     exports = {}
-    traces = [read_events(path, index, exports)
+    owners = {}
+    traces = [read_events(path, index, exports, owners)
               for index, path in enumerate(sorted(directory.glob("ipc-*.log")), 1)]
     counts = Counter(event.operation for events in traces for event in events)
     if not counts["open"]:

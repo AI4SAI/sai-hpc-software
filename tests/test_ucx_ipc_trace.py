@@ -71,6 +71,15 @@ class IpcTraceTests(unittest.TestCase):
                 result = self.analyze(OPEN + ERROR + CLOSE + RETRY, exporter, extra)
                 self.assertEqual(result["trace"][0]["closed"], [{"overlap": None}])
 
+    def test_second_exporter_without_range_still_makes_ownership_ambiguous(self):
+        for record in (EXPORT, NEXT):
+            incomplete = record.splitlines(keepends=True)[0]
+            for first, second in ((incomplete, EXPORT + NEXT), (EXPORT + NEXT, incomplete)):
+                with self.subTest(first=first, second=second):
+                    result = self.analyze(OPEN + ERROR + CLOSE + RETRY, first, second)
+                    self.assertTrue(result["all_recovered"])
+                    self.assertEqual(result["trace"][0]["closed"], [{"overlap": None}])
+
     def test_repeated_failures_and_same_handle(self):
         err = ERROR.replace("bb22", "aa11")
         events = OPEN + err + err.replace("2 open", "3 open") + RETRY.replace("bb22", "aa11")
