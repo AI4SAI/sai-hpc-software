@@ -14,12 +14,16 @@ from native_module import tcl
 from source_cache import checksum
 
 
+def has_nccl_soname(library):
+    dynamic = subprocess.run(["readelf", "-d", str(library)], env=dict(os.environ, LC_ALL="C"),
+                             text=True, capture_output=True, check=True).stdout
+    return bool(re.search(r"\(SONAME\).*\[libnccl\.so\.2\]", dynamic))
+
+
 def verify_library(library, expected):
     if not library.is_file() or checksum(library) != expected:
         raise ValueError("site NCCL library is missing or its SHA-256 changed")
-    dynamic = subprocess.run(["readelf", "-d", str(library)], env=dict(os.environ, LC_ALL="C"),
-                             text=True, capture_output=True, check=True).stdout
-    if not re.search(r"\(SONAME\).*\[libnccl\.so\.2\]", dynamic):
+    if not has_nccl_soname(library):
         raise ValueError("expected a shared library with SONAME libnccl.so.2")
 
 

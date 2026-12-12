@@ -6,10 +6,11 @@ from importlib import metadata
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 
-from install import verify_library
+from install import has_nccl_soname, verify_library
 
 
 def check_loaded(library, expected):
@@ -17,15 +18,28 @@ def check_loaded(library, expected):
     verify_library(library, expected)
     info = library.stat()
     identity = (os.major(info.st_dev), os.minor(info.st_dev), info.st_ino)
-    mapped = set()
+    executable = {}
     for line in Path("/proc/self/maps").read_text().splitlines():
         fields = line.split(None, 5)
-        if len(fields) < 6 or not re.match(r"libnccl\.so(?:\.|$)", Path(fields[5]).name):
+        if len(fields) < 6 or "x" not in fields[1] or not fields[5].startswith("/"):
             continue
         major, minor = fields[3].split(":")
-        mapped.add((int(major, 16), int(minor, 16), int(fields[4])))
-    if mapped != {identity}:
+        key = (int(major, 16), int(minor, 16), int(fields[4]))
+        executable[key] = Path(fields[5])
+    if identity not in executable:
         raise ValueError("expected the reviewed site NCCL as the only mapped NCCL")
+    # The loader records the resolved path. File names need not match the SONAME.
+    for key, path in executable.items():
+        if key == identity:
+            continue
+        other = path.stat()
+        if (os.major(other.st_dev), os.minor(other.st_dev), other.st_ino) != key:
+            raise ValueError("mapped library changed during inspection")
+        with path.open("rb") as stream:
+            if stream.read(4) != b"\x7fELF":
+                continue
+        if has_nccl_soname(path):
+            raise ValueError("expected the reviewed site NCCL as the only mapped NCCL")
 
 
 def require_ib(log):
@@ -87,5 +101,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

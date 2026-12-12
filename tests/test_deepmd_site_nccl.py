@@ -85,8 +85,16 @@ class SiteNcclTest(unittest.TestCase):
         bundled = self.root / "bundled" / self.library.name
         bundled.parent.mkdir()
         shutil.copyfile(self.library, bundled)
+        renamed = self.root / "renamed.so"
+        self.library.rename(renamed)
+        self.library.symlink_to(renamed.name)
+        duplicate = self.root / "duplicate.so"
+        shutil.copyfile(renamed, duplicate)
+        unrelated = self.root / "libnccl.so.unrelated"
+        self.build(unrelated, "libexample.so")
         for preload, status in [(self.library, 0), (bundled, 1), ("", 1),
-                                (f"{self.library}:{bundled}", 1)]:
+                                (f"{self.library}:{bundled}", 1), (renamed, 0),
+                                (f"{renamed}:{duplicate}", 1), (f"{renamed}:{unrelated}", 0)]:
             with self.subTest(preload=preload):
                 run = subprocess.run([sys.executable, "-B", PACKAGE / "probe.py",
                                       "--library", self.library, "--sha256", self.expected],
