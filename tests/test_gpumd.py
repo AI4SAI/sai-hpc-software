@@ -145,6 +145,36 @@ class GpumdContractTests(unittest.TestCase):
                 path.write_text('same pinned fixture\n')
             self.assertEqual(science.gnep_training_fixture(source), paths[0])
 
+    @unittest.skipUnless(shutil.which("g++"), "requires a C++ compiler")
+    def test_indexed_sdk_checks_the_call_before_cuda_compilation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            headers = Path(folder) / "include/deepmd"
+            headers.mkdir(parents=True)
+            header = headers / "DeepPot.h"
+            compatible = """
+#include <cstdint>
+enum Width { DP_CANONICAL_INDEX32 };
+namespace deepmd {
+Width canonical_index_width(std::int64_t);
+struct DeepPot {
+  bool has_long_range();
+  void compute_canonical_graph_gpu(double*, double*, double*, double*, const std::int64_t*,
+    const std::uint32_t*, Width, const float*, const std::int64_t*, const std::int64_t*,
+    const std::int64_t*, const double*, const void*, const void*, const double*,
+    std::int64_t, std::int64_t, std::int64_t, void*);
+};
+}
+"""
+            for declaration, expected in ((compatible, True),
+                                          (compatible.replace("bool has_long_range();", ""), False),
+                                          (compatible.replace("Width, const float*", "const float*"), False)):
+                with self.subTest(declaration=declaration):
+                    header.write_text(declaration)
+                    check = subprocess.run(
+                        ["bash", ROOT / "controller/gpumd_build.sh", "--check-indexed-sdk"],
+                        env=dict(os.environ, DEEPMD_ROOT=folder), capture_output=True, text=True)
+                    self.assertEqual(check.returncode == 0, expected, check.stderr)
+
     def test_indexed_dp_build_pins_only_its_target_image(self):
         for target, digest in science.DP_IMAGES.items():
             args = argparse.Namespace(software="gpumd", target=target, run_id="gpumd-test",
