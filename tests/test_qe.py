@@ -32,6 +32,23 @@ launch CUDA kernel file=pw.f90 function=h_psi line=1 device=0
 
 
 class QETests(unittest.TestCase):
+    def test_nvhpc_lp64_cache_and_elf_provider(self):
+        libs = ('blas', 'lapack')
+        root = science.NVHPC_LIB
+        cache = '\n'.join(f'{k.upper()}_{k}_LIBRARY:FILEPATH={root}/lib{k}_lp64.so' for k in libs)
+        ldd = '\n'.join(f'lib{k}_lp64.so.0 => {root}/lib{k}_lp64.so.0 (0x1)' for k in libs)
+        dynamic = '\n'.join(f' (NEEDED) Shared library: [lib{k}_lp64.so.0]' for k in libs)
+        science.check_math_cache(cache)
+        science.check_math_linkage('pw.x', ldd, dynamic)
+        with self.assertRaisesRegex(ValueError, 'math provider'):
+            science.check_math_cache(cache.replace(root, '/usr/lib/x86_64-linux-gnu'))
+        for name, linkage, direct in (
+                ('pw.x', ldd, dynamic.replace('liblapack_lp64.so.0', 'liblapack.so.3')),
+                ('ph.x', ldd + '\nliblapack.so.3 => /usr/lib/liblapack.so.3 (0x2)', dynamic),
+                ('pw.x', ldd.replace(root, '/usr/lib'), dynamic)):
+            with self.subTest(name=name, linkage=linkage), self.assertRaises(ValueError):
+                science.check_math_linkage(name, linkage, direct)
+
     def test_workflow_resolves_release_and_develop_and_skips_absent_prerelease(self):
         workflow = Path(__file__).resolve().parents[1]/'.github/workflows/qe.yml'
         snippet = textwrap.dedent(workflow.read_text().split("python3 - <<'PY'\n", 1)[1].split("\n          PY", 1)[0])

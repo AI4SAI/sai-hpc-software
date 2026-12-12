@@ -257,9 +257,7 @@ class CiLifecycleTests(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr="")
 
         with patch.dict(os.environ, environment, clear=True), \
-                patch.object(cp2k_spack, "cache_source_updates", return_value=[
-                    self.root / "cp2k-updates/libwignernj-0.8.0.tar.gz",
-                    self.root / "cp2k-updates/tblite-0.6.0.tar.xz"]), \
+                patch.object(cp2k_spack, "cache_source_update") as prepare_cp2k, \
                 patch.object(dependencies, "cache_archives") as archives, \
                 patch.object(ci, "datetime") as clock, \
                 patch.object(ci, "run", side_effect=fake_run), \
@@ -273,6 +271,8 @@ class CiLifecycleTests(unittest.TestCase):
                 ci.main()
             clock.now.assert_called_once_with(timezone.utc)
             self.archive_calls = archives.call_args_list
+            if archive_hit:
+                prepare_cp2k.assert_not_called()
         return [command for command in commands if command[0] not in ('source_cache.py', 'input_archive_cache.py', 'cp2k_site_spack.py')]
 
     def test_cp2k_shared_provider_skips_spack_allocation_and_keeps_application_and_science(self):

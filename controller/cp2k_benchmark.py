@@ -24,6 +24,7 @@ import time
 from remote_controller import TARGETS, safe_name
 from delivery_layout import artifact_path, load_artifact, validate_record
 from source_cache import checksum
+from cp2k_feature_contract import GRPP_INTEGRATIONS
 
 ROOT = Path(os.environ.get("SAI_SOFTWARE_ROOT", Path.home() / "sai-hpc-software")).resolve()
 CONTROL = Path(__file__).resolve().parent
@@ -820,9 +821,8 @@ def verify_evidence(task, request, *, allow_reference=True):
             changes.get("source_sha") != request["source_sha"] or
             changes.get("libgrpp") != "builtin" or changes.get("quip") != "upstream_removed" or
             changes.get("approved_parity_exceptions") != APPROVED_EXCEPTIONS or
-            set(changes.get("evidence", {})) not in (
-                {"src/CMakeLists.txt", "src/libgrpp_integrals.F", "CMakeLists.txt"},
-                {"src/CMakeLists.txt", "src/CMakeSources.cmake", "src/libgrpp_integrals.F", "CMakeLists.txt"}) or
+            not any(set(changes.get("evidence", {})) == {"src/CMakeLists.txt", "CMakeLists.txt", "src/" + name, *extra}
+                    for name in GRPP_INTEGRATIONS for extra in ((), ("src/CMakeSources.cmake",))) or
             any(not re.fullmatch(r"[0-9a-f]{64}", value) for value in changes["evidence"].values())):
         raise ValueError("upstream feature equivalence evidence is invalid")
     # The source checks are made by the trusted build recipe before sealing the

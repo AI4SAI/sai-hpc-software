@@ -372,11 +372,14 @@ def run(argv):
     return subprocess.run(argv, check=True, text=True, capture_output=True).stdout
 
 
+GRPP_INTEGRATIONS = ("libgrpp_integrals.F", "pseudopotentials/libgrpp_integrals.F")
+
+
 def source_changes(prefix, sha, source=Path("/workspace/source")):
     """Prove renamed/builtin features from this source, never silently waive them."""
     source = Path(source)
     files = {name: (source / name).read_bytes() for name in
-             ("src/CMakeLists.txt", "src/libgrpp_integrals.F", "CMakeLists.txt")}
+             ("src/CMakeLists.txt", "CMakeLists.txt")}
     cmake = re.sub(r"(?m)#.*$", "", files["src/CMakeLists.txt"].decode())
     # Development moved the lists out of CMakeLists.txt in October 2026.
     # A detached list is not evidence: require the actual include and pin both
@@ -391,7 +394,13 @@ def source_changes(prefix, sha, source=Path("/workspace/source")):
         lists = re.findall(r"\blist\s*\(\s*APPEND\s+" + variable + r"\s+([^)]*)\)", cmake)
         if not any(filename in values.split() for values in lists):
             raise ValueError("libgrpp is no longer proven built in")
-    if not re.search(r"^\s*USE\s+libgrpp\b", files["src/libgrpp_integrals.F"].decode(), re.M | re.I):
+        if variable == "CP2K_SRCS_F":
+            integrations = [name for name in GRPP_INTEGRATIONS if any(name in values.split() for values in lists)]
+    if len(integrations) != 1:
+        raise ValueError("expected one compiled libgrpp integration")
+    integration = "src/" + integrations[0]
+    files[integration] = (source / integration).read_bytes()
+    if not re.search(r"^\s*USE\s+libgrpp\b", files[integration].decode(), re.M | re.I):
         raise ValueError("libgrpp integration is absent")
     if "CP2K_USE_QUIP" in files["CMakeLists.txt"].decode():
         raise ValueError("QUIP support returned upstream; enable and test it")

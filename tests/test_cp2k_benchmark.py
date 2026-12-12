@@ -340,6 +340,7 @@ class EvidenceTests(unittest.TestCase):
         path = self.task / "results/upstream-feature-changes.json"
         changes = json.loads(path.read_text())
         changes["evidence"]["src/CMakeSources.cmake"] = "c" * 64
+        changes["evidence"]["src/pseudopotentials/libgrpp_integrals.F"] = changes["evidence"].pop("src/libgrpp_integrals.F")
         self.write("results/upstream-feature-changes.json", json.dumps(changes))
         self.request["feature_changes_sha256"] = checksum(path)
         benchmark.verify_evidence(self.task, self.request)

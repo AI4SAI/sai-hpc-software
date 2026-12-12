@@ -50,30 +50,31 @@ LIBXS_DEVELOPMENT_SHA256 = 'f5d558a4d490ffa9aad0cb842b1eaedb0801a681b99c953b9aa0
 LIBXS_DEVELOPMENT_URL = 'https://codeload.github.com/hfp/libxs/tar.gz/de26d29'
 
 
-def cache_source_updates(destination):
+def source_updates():
+    return ((WIGNERNJ_ARCHIVE, WIGNERNJ_SHA256),
+            (TBLITE_RELEASE_ARCHIVE, TBLITE_RELEASE_SHA256),
+            (TBLITE_DEVELOPMENT_ARCHIVE, TBLITE_DEVELOPMENT_SHA256),
+            (ELPA_ARCHIVE, ELPA_SHA256), (LIBXC_ARCHIVE, LIBXC_SHA256),
+            (LIBXS_ARCHIVE, LIBXS_SHA256), (LIBXS_DEVELOPMENT_ARCHIVE, LIBXS_DEVELOPMENT_SHA256))
+
+
+def cache_source_update(archive, digest):
     import hashlib
     import urllib.request
-    destination = Path(destination)
-    destination.mkdir(parents=True, exist_ok=True)
-    archives = []
-    for name, digest in ((WIGNERNJ_ARCHIVE, WIGNERNJ_SHA256),
-                         (TBLITE_RELEASE_ARCHIVE, TBLITE_RELEASE_SHA256),
-                         (TBLITE_DEVELOPMENT_ARCHIVE, TBLITE_DEVELOPMENT_SHA256),
-                         (ELPA_ARCHIVE, ELPA_SHA256),
-                         (LIBXC_ARCHIVE, LIBXC_SHA256),
-                         (LIBXS_ARCHIVE, LIBXS_SHA256),
-                         (LIBXS_DEVELOPMENT_ARCHIVE, LIBXS_DEVELOPMENT_SHA256)):
-        archive = destination / name
-        if not archive.is_file() or hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
-            urls = {LIBXS_ARCHIVE: LIBXS_URL, LIBXS_DEVELOPMENT_ARCHIVE: LIBXS_DEVELOPMENT_URL}
-            url = urls.get(name, 'https://www.cp2k.org/static/downloads/' + name)
-            with urllib.request.urlopen(url, timeout=60) as response:
-                data = response.read()
-            if hashlib.sha256(data).hexdigest() != digest:
-                raise ValueError('CP2K source checksum mismatch: ' + name)
-            archive.write_bytes(data)
-        archives.append(archive)
-    return archives
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    if not archive.is_file() or hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+        urls = {LIBXS_ARCHIVE: LIBXS_URL, LIBXS_DEVELOPMENT_ARCHIVE: LIBXS_DEVELOPMENT_URL}
+        url = urls.get(archive.name, 'https://www.cp2k.org/static/downloads/' + archive.name)
+        with urllib.request.urlopen(url, timeout=60) as response:
+            data = response.read()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError('CP2K source checksum mismatch: ' + archive.name)
+        archive.write_bytes(data)
+    return archive
+
+
+def cache_source_updates(destination):
+    return [cache_source_update(Path(destination) / name, digest) for name, digest in source_updates()]
 
 
 def cache_roots(cache: Path, partition: str) -> dict[str, Path]:
