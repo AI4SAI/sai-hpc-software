@@ -415,6 +415,18 @@ class CudaDriverGuardModulecmdTests(unittest.TestCase):
             capture_output=True,
         )
 
+    def test_cr_header_preserves_modulecmd_body_behavior(self):
+        path = self.cuda_dir / '12.6.3'
+        original = b'#%Module1.0\rsetenv CUDA_HOME /example\n'
+        path.write_bytes(original)
+        before = self.run_modulecmd('load', 'cuda/12.6.3')
+        self.assertEqual(before.returncode, 0, before.stderr)
+        block = GUARD.render_guard_block('12.6.3', driver_version_files=(str(self.sysfs), str(self.procfs)))
+        path.write_bytes(GUARD.apply_guard(original.decode(), block).encode())
+        after = self.run_modulecmd('load', 'cuda/12.6.3')
+        self.assertEqual(after.returncode, 0, after.stderr)
+        self.assertEqual(after.stdout, before.stdout)
+
     def test_real_modulecmd_blocks_on_550_and_loads_on_590_and_cpu(self):
         self.sysfs.write_text('550.163.01\n', encoding='utf-8')
         blocked = self.run_modulecmd('load', 'cuda/12.6.3')

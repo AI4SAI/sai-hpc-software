@@ -426,6 +426,10 @@ def apply_guard(original, block):
         block = block.replace(BEGIN_MARKER + '\n', BEGIN_MARKER + '\n' + ADDED_NEWLINE, 1)
     if missing_newline:
         header += '\n'
+    elif header.endswith('\r'):
+        # Some module readers only end comments at LF. Keep the original
+        # separator before the body so the guard cannot change its scope.
+        block = block.removesuffix('\n') + '\r'
     return header + block + rest
 
 
