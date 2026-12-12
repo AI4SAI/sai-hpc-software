@@ -38,10 +38,12 @@ def verify(path, expected):
         raise ValueError(f'SHA-256 mismatch for {path.name}')
 
 
-def fetch(cache, name, url, expected):
+def fetch(cache, name, url, expected, *, offline=False):
     path = cache / name
     if path.exists():
         verify(path, expected)
+    elif offline:
+        raise FileNotFoundError(f'Missing offline input: {path}')
     else:
         with tempfile.NamedTemporaryFile(dir=cache) as download:
             subprocess.run(['curl', '--fail', '--silent', '--show-error', '--location', '--retry', '2',
@@ -56,17 +58,19 @@ def fetch(cache, name, url, expected):
     return path
 
 
-def build(site_config, output, cache):
+def build(site_config, output, cache, *, offline=False):
     release = json.loads((PACKAGE / 'release.json').read_text())
     with tempfile.TemporaryDirectory(dir=output.parent, prefix='.fuse2fs-build-') as temporary:
         work = Path(temporary)
         cache = cache or work / 'downloads'
-        cache.mkdir(parents=True, exist_ok=True)
-        image = fetch(cache, IMAGE, IMAGE_URL, IMAGE_SHA256)
+        if not offline:
+            cache.mkdir(parents=True, exist_ok=True)
+        image = fetch(cache, IMAGE, IMAGE_URL, IMAGE_SHA256, offline=offline)
         source = fetch(cache, 'e2fsprogs.tar.gz',
                        'https://api.github.com/repos/tytso/e2fsprogs/tarball/' + release['source_commit'],
-                       release['source_archive_sha256'])
-        libraries = [fetch(cache, name, FUSE_URL + name, digest) for name, digest in FUSE_PACKAGES.items()]
+                       release['source_archive_sha256'], offline=offline)
+        libraries = [fetch(cache, name, FUSE_URL + name, digest, offline=offline)
+                     for name, digest in FUSE_PACKAGES.items()]
 
         root = work / 'root'
         root.mkdir()
@@ -100,14 +104,21 @@ def main():
         'Requires Python 3, GNU tar and bubblewrap with user namespaces. curl downloads missing inputs. '
         'The archive contains the four deployment files under payload/.'))
     parser.add_argument('--site-config', type=Path, required=True, help='Apptainer configuration for this candidate')
-    parser.add_argument('--cache', type=Path, help='reuse verified downloads, including for offline builds')
+    parser.add_argument('--cache', type=Path, help='reuse verified downloads')
+    parser.add_argument('--offline', action='store_true', help='require all inputs in --cache without downloading')
     parser.add_argument('output', type=Path, help='new .tar.gz file on a filesystem with space to build')
     args = parser.parse_args()
     if platform.system() != 'Linux' or platform.machine() != 'x86_64':
         parser.error('the pinned builder requires x86_64 Linux')
+    if args.offline and not args.cache:
+        parser.error('--offline requires --cache')
     if args.output.exists():
         parser.error('the output file already exists')
-    build(args.site_config, args.output.absolute(), args.cache.absolute() if args.cache else None)
+    try:
+        build(args.site_config, args.output.absolute(), args.cache.absolute() if args.cache else None,
+              offline=args.offline)
+    except (FileNotFoundError, ValueError) as error:
+        parser.error(str(error))
     print(f'{sha256(args.output)}  {args.output}')
 
 
