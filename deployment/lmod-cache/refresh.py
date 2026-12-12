@@ -341,6 +341,8 @@ def sanitized_environment(stage_dir):
         'LANG': 'C.UTF-8',
         'LC_ALL': 'C.UTF-8',
         'TMPDIR': str(stage_dir),
+        # The shared module roots contain Tcl as well as Lua modulefiles.
+        'LMOD_ALLOW_TCL_MFILES': 'yes',
         'LMOD_IGNORE_CACHE': 'yes',
         'LMOD_PAGER': 'cat',
         'LMOD_COLORIZE': 'no',

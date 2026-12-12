@@ -137,6 +137,8 @@ from pathlib import Path
 args = sys.argv[1:]
 assert args[0] == '-d' and args[2] == '-t' and len(args) == 5, args
 out_dir, ts_file, mpath = Path(args[1]), Path(args[3]), args[4]
+if os.environ.get('LMOD_ALLOW_TCL_MFILES') != 'yes':
+    sys.exit('Tcl modulefiles would be omitted by a Lua-only default')
 Path({str(self.env_capture)!r}).write_text(json.dumps({{
     'env': dict(os.environ),
     'cwd': os.getcwd(),
