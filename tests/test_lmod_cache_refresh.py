@@ -137,6 +137,8 @@ from pathlib import Path
 args = sys.argv[1:]
 assert args[0] == '-d' and args[2] == '-t' and len(args) == 5, args
 out_dir, ts_file, mpath = Path(args[1]), Path(args[3]), args[4]
+if os.environ.get('LMOD_ALLOW_TCL_MFILES') != 'yes':
+    sys.exit('Tcl modulefiles would be omitted by a Lua-only default')
 Path({str(self.env_capture)!r}).write_text(json.dumps({{
     'env': dict(os.environ),
     'cwd': os.getcwd(),
@@ -468,6 +470,42 @@ for p in (ts_file, lua, luac54):
         self.assertEqual(backup_after_retry['timestamp'].stat().st_mtime_ns, orig_ts_ns)
         self.assertEqual(list(receipt['luac'].keys()), ['spiderT.luac_5.4'])
 
+    def test_failed_publish_and_failed_recovery_preserve_last_complete_generation(self):
+        cfg = self.make_config()
+        original = (self.cache_dir / 'spiderT.lua').read_bytes()
+        real_replace = os.replace
+
+        def interrupt_bytecode(src, dst):
+            if Path(dst) == self.cache_dir / 'spiderT.luac_5.3':
+                raise OSError('bytecode unavailable')
+            return real_replace(src, dst)
+
+        with patch.object(REFRESH.os, 'replace', side_effect=interrupt_bytecode):
+            with self.assertRaisesRegex(OSError, 'bytecode unavailable'):
+                REFRESH.run_refresh(cfg)
+        backup = REFRESH._load_verified_backup_generation(self.cache_dir)
+        self.assertEqual(backup['lua'].read_bytes(), original)
+        with redirect_stdout(io.StringIO()):
+            REFRESH.run_refresh(cfg)
+            REFRESH.restore_previous_generation(cfg)
+        self.assertEqual((self.cache_dir / 'spiderT.lua').read_bytes(), original)
+        self.assertEqual((self.cache_dir / 'system.txt').stat().st_mtime_ns, self.t1)
+
+    def test_lost_lock_path_during_generation_stops_publication(self):
+        original = (self.cache_dir / 'spiderT.lua').read_bytes()
+        real_validate = REFRESH.validate_staged_outputs
+        lock = self.cache_dir / REFRESH.LOCK_FILENAME
+
+        def replace_lock(stage_dir):
+            lock.unlink()
+            lock.touch()
+            return real_validate(stage_dir)
+
+        with patch.object(REFRESH, 'validate_staged_outputs', side_effect=replace_lock):
+            with self.assertRaisesRegex(RuntimeError, 'lock'):
+                REFRESH.run_refresh(self.make_config())
+        self.assertEqual((self.cache_dir / 'spiderT.lua').read_bytes(), original)
+
     def test_backup_rotation_interruption_preserves_intact_previous_backup_and_fails_closed_on_tamper(self):
         # Establish Gen-0 (5.3, t0) as committed hidden backup and Gen-1 (5.4, t1) as live.
         t1_54 = self.t1 + 10_000_000_000
@@ -540,6 +578,21 @@ for p in (ts_file, lua, luac54):
             [p.name for p in backup_root.iterdir() if p.name.startswith(REFRESH.BACKUP_GEN_PREFIX)],
             [self.gen0_backup_id],
         )
+
+        # NFS may report failure even when the server performed the rename.
+        for name in (REFRESH.BACKUP_POINTER_NAME, REFRESH.BACKUP_IN_PROGRESS_NAME):
+            def lose_reply(src, dst):
+                real_replace(src, dst)
+                if Path(dst) == backup_root / name and not getattr(lose_reply, 'raised', False):
+                    lose_reply.raised = True
+                    raise OSError('lost rename reply')
+
+            with self.subTest(name=name), patch.object(REFRESH.os, 'replace', side_effect=lose_reply):
+                with self.assertRaisesRegex(OSError, 'lost rename reply'):
+                    REFRESH.run_refresh(cfg)
+                self.assertEqual(REFRESH._load_verified_backup_generation(self.cache_dir)['gen_id'],
+                                 self.gen0_backup_id)
+                self.assertFalse((backup_root / REFRESH.BACKUP_IN_PROGRESS_NAME).exists())
 
         # Official rollback after interrupted backup rotation restores 100% consistent Gen-0 (never mixed).
         rb = REFRESH.restore_previous_generation(cfg)
@@ -955,10 +1008,10 @@ time.sleep(0.05)
 
         @contextmanager
         def instrumented_lock(lock_path, *, timeout=REFRESH.DEFAULT_LOCK_TIMEOUT):
-            with real_cache_lock(lock_path, timeout=timeout):
+            with real_cache_lock(lock_path, timeout=timeout) as check_lock:
                 calls['count'] += 1
                 my_id = calls['count']
-                yield
+                yield check_lock
             if my_id == 1:
                 # Immediately wake Writer 2 and wait until Writer 2 finishes overwriting live cache
                 # BEFORE Writer 1 returns from run_refresh: if receipt were read after unlock,

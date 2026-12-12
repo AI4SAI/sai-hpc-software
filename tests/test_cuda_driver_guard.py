@@ -415,6 +415,18 @@ class CudaDriverGuardModulecmdTests(unittest.TestCase):
             capture_output=True,
         )
 
+    def test_cr_header_preserves_modulecmd_body_behavior(self):
+        path = self.cuda_dir / '12.6.3'
+        original = b'#%Module1.0\rsetenv CUDA_HOME /example\n'
+        path.write_bytes(original)
+        before = self.run_modulecmd('load', 'cuda/12.6.3')
+        self.assertEqual(before.returncode, 0, before.stderr)
+        block = GUARD.render_guard_block('12.6.3', driver_version_files=(str(self.sysfs), str(self.procfs)))
+        path.write_bytes(GUARD.apply_guard(original.decode(), block).encode())
+        after = self.run_modulecmd('load', 'cuda/12.6.3')
+        self.assertEqual(after.returncode, 0, after.stderr)
+        self.assertEqual(after.stdout, before.stdout)
+
     def test_real_modulecmd_blocks_on_550_and_loads_on_590_and_cpu(self):
         self.sysfs.write_text('550.163.01\n', encoding='utf-8')
         blocked = self.run_modulecmd('load', 'cuda/12.6.3')
@@ -515,6 +527,68 @@ class CudaDriverGuardInstallerTests(unittest.TestCase):
         self.assertEqual((self.cuda_dir / '12.4.1').read_bytes(), orig_124)
         self.assertEqual((self.cuda_dir / '12.6.3').read_bytes(), orig_126)
         self.assertEqual((self.cuda_dir / '12.9.1').read_bytes(), orig_129)
+
+    def test_headers_and_conditional_body_round_trip_through_external_alias(self):
+        real = self.root / 'external' / '12.6.3'
+        real.parent.mkdir()
+        alias = self.cuda_dir / '12.6'
+        alias.symlink_to(real)
+        for original in (
+            b'#%Module',
+            b'#%Module1.0\rif {1} {\r    set x 1\r}',
+            b'#%Module1.0\rset x 1\n',
+            b'#%Module1.0\nif {1} {\n    set x 1\n}',
+            b'#%Module1.0\r\nif {1} {\r\n    set x 1\r\n}',
+        ):
+            with self.subTest(original=original), redirect_stdout(io.StringIO()):
+                real.write_bytes(original)
+                real.chmod(0o664)
+                before = real.stat()
+                for mode in ('install', 'install', 'remove'):
+                    GUARD.run_action(mode, module_dir=self.cuda_dir, versions=['12.6'],
+                                     backup_dir=self.backup_dir)
+                    self.assertTrue(alias.is_symlink())
+                    after = real.stat()
+                    self.assertEqual((after.st_uid, after.st_gid, after.st_mode),
+                                     (before.st_uid, before.st_gid, before.st_mode))
+                self.assertEqual(real.read_bytes(), original)
+
+    def test_remove_previously_guarded_cr_header_with_body(self):
+        # Earlier installers marked a lone CR as missing a newline and appended LF.
+        guarded = '#%Module1.0\r\n' + GUARD.BEGIN_MARKER + '\n' + GUARD.ADDED_NEWLINE
+        guarded += GUARD.END_MARKER + '\nset x 1\n'
+        self.assertEqual(GUARD.remove_guard(guarded), '#%Module1.0\rset x 1\n')
+
+    @unittest.skipUnless(shutil.which('tclsh'), 'Tcl interpreter is required')
+    def test_continued_header_keeps_comment_and_branch_in_original_scope(self):
+        text = '#%Module1.0 \\\ncontinued comment\nif {1} {\n    puts OK\n}\n'
+        block = GUARD.render_guard_block('12.6.3', compat_dir='/opt/CUDA {archive')
+        updated = GUARD.apply_guard(text, block)
+        script = 'proc module-info args {return 0}\n' + updated
+        result = subprocess.run(['tclsh'], input=script, capture_output=True, text=True, check=True)
+        self.assertEqual(result.stderr, '')
+        self.assertEqual(result.stdout, 'OK\n')
+        self.assertEqual(GUARD.remove_guard(updated), text)
+
+    def test_remove_custom_release_without_repeating_the_install_policy(self):
+        path = self.cuda_dir / '12.6.99'
+        original = sample_cuda_module('12.6.99')
+        path.write_text(original)
+        path.chmod(0o644)
+        args = dict(module_dir=self.cuda_dir, versions=[path.name], backup_dir=self.backup_dir)
+        with redirect_stdout(io.StringIO()):
+            GUARD.run_action('install', min_driver='560.35.05', **args)
+            GUARD.run_action('remove', **args)
+        self.assertEqual(path.read_text(), original)
+
+    def test_install_refuses_to_replace_another_owners_file(self):
+        target = self.cuda_dir / '12.6.3'
+        original = target.read_bytes()
+        with mock.patch.object(GUARD.os, 'geteuid', return_value=target.stat().st_uid + 1):
+            with self.assertRaises(PermissionError):
+                GUARD.run_action('install', module_dir=self.cuda_dir, versions=['12.6.3'],
+                                 backup_dir=self.backup_dir)
+        self.assertEqual(target.read_bytes(), original)
 
     def test_coexists_with_sparse_direct_solvers_managed_cudss_block(self):
         solvers = load_module('sparse_solvers_check', SPARSE_SOLVER_PATH)

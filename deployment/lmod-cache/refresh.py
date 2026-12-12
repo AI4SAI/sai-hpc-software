@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -IB
-"""Restricted, locked, whole-generation atomic refresher for a shared Lmod spider cache.
+"""Serialized refresher with per-file atomic replacement for a shared Lmod spider cache.
 
 Intended to be installed root-owned (0755) at /usr/local/libexec/sai-lmod-cache-refresh
 and invoked by authorized software maintainers as the non-root cache owner (for example
@@ -284,7 +284,7 @@ def preflight(config, *, require_writable=False):
 
 @contextmanager
 def cache_lock(lock_path, *, timeout=DEFAULT_LOCK_TIMEOUT):
-    """Serialize refreshes across processes and NFSv4 hosts using flock."""
+    """Requires one permanent lock inode and server-mediated locking on every client."""
     flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
     descriptor = os.open(lock_path, flags, 0o644)
     try:
@@ -302,6 +302,12 @@ def cache_lock(lock_path, *, timeout=DEFAULT_LOCK_TIMEOUT):
                         f'Timed out waiting for shared Lmod cache lock: {lock_path}'
                     ) from None
                 time.sleep(0.05)
+
+        def check_lock():
+            if not os.path.samestat(os.fstat(descriptor), os.stat(lock_path)):
+                raise RuntimeError(f'Shared cache lock replaced: {lock_path}')
+
+        check_lock()
         try:
             os.ftruncate(descriptor, 0)
             os.lseek(descriptor, 0, os.SEEK_SET)
@@ -313,7 +319,7 @@ def cache_lock(lock_path, *, timeout=DEFAULT_LOCK_TIMEOUT):
         except OSError:
             pass
         try:
-            yield
+            yield check_lock
         finally:
             fcntl.flock(descriptor, fcntl.LOCK_UN)
     finally:
@@ -335,6 +341,8 @@ def sanitized_environment(stage_dir):
         'LANG': 'C.UTF-8',
         'LC_ALL': 'C.UTF-8',
         'TMPDIR': str(stage_dir),
+        # The shared module roots contain Tcl as well as Lua modulefiles.
+        'LMOD_ALLOW_TCL_MFILES': 'yes',
         'LMOD_IGNORE_CACHE': 'yes',
         'LMOD_PAGER': 'cat',
         'LMOD_COLORIZE': 'no',
@@ -740,17 +748,8 @@ def _load_verified_backup_generation(cache_dir):
     }
 
 
-def _read_backup_pointer_id(backup_root):
-    pointer_path = backup_root / BACKUP_POINTER_NAME
-    if pointer_path.is_file() and not pointer_path.is_symlink():
-        candidate = pointer_path.read_text(encoding='utf-8').strip()
-        if BACKUP_GEN_RE.fullmatch(candidate):
-            return candidate
-    return None
-
-
 def atomic_publish(stage_dir, cache_dir, spider_lua, luac_files, timestamp):
-    """Publish a complete generation atomically and switch the hidden backup generation atomically.
+    """Publish under the writer lock. Only individual renames are atomic to readers.
 
     1. Unless recovering from a previously interrupted live publish (detected via the locked
        ``.sai-lmod-cache-backups/.publish-in-progress`` marker), prepare a complete,
@@ -771,9 +770,14 @@ def atomic_publish(stage_dir, cache_dir, spider_lua, luac_files, timestamp):
     backup_root = _ensure_backup_root(cache_dir)
     in_progress_path = backup_root / BACKUP_IN_PROGRESS_NAME
     recovering_interrupted = os.path.lexists(in_progress_path)
-    preserved_backup_id = _read_backup_pointer_id(backup_root) if recovering_interrupted else None
+    preserved_backup_id = None
 
     if recovering_interrupted:
+        marker = in_progress_path.read_text(encoding='utf-8').strip()
+        if marker != 'initial':
+            preserved_backup_id = _load_verified_backup_generation(cache_dir)['gen_id']
+            if marker.removeprefix('rollback:') != preserved_backup_id:
+                raise ValueError('Interrupted publication does not match the recovery backup')
         # Previous live publish crashed mid-way: live files may be half-written, while
         # .sai-lmod-cache-backups/current already holds the intact prior generation B.
         # Never overwrite or prune B on retry; preserve it until the new live generation commits.
@@ -786,8 +790,6 @@ def atomic_publish(stage_dir, cache_dir, spider_lua, luac_files, timestamp):
         else:
             rollback_snapshot = _snapshot_live_generation(cache_dir, Path(stage_dir) / 'prev-generation')
 
-    pointer_flipped = False
-    marker_created = False
     live_mutated = False
     live_committed = False
     try:
@@ -796,13 +798,11 @@ def atomic_publish(stage_dir, cache_dir, spider_lua, luac_files, timestamp):
         # intact on disk until C completes).
         if prepared is not None:
             os.replace(prepared['pointer_tmp'], backup_root / BACKUP_POINTER_NAME)
-            pointer_flipped = True
             _fsync_directory(backup_root)
 
         if not recovering_interrupted:
             marker_body = (prepared['gen_id'] if prepared is not None else 'initial') + '\n'
             _atomic_write_text(in_progress_path, marker_body, mode=0o600)
-            marker_created = True
             _fsync_directory(backup_root)
 
         # Step 2: Purge any legacy top-level spiderT.old.* / system.old.txt FIRST so Lmod's
@@ -813,8 +813,7 @@ def atomic_publish(stage_dir, cache_dir, spider_lua, luac_files, timestamp):
             legacy.unlink()
 
         # Step 3: Remove every prior live compiled bytecode file BEFORE updating spiderT.lua.
-        # While spiderT.luac_* is absent, readers cleanly fall back to consistent spiderT.lua;
-        # no reader ever sees stale-ABI Gen-1 bytecode paired with Gen-2 spiderT.lua/system.txt.
+        # Readers can fall back to Lua. Other NFS clients can still cache older names.
         for existing in _list_live_luac(cache_dir):
             existing.unlink()
 
@@ -827,21 +826,27 @@ def atomic_publish(stage_dir, cache_dir, spider_lua, luac_files, timestamp):
         live_committed = True
     except BaseException:
         if not live_committed:
-            # Revert backup pointer back to A via pre-fsynced temp file FIRST (zero extra blocks),
-            # then restore live files to B (if mutated), clear our own in-progress marker, and
-            # discard uncommitted gen-B. If recovering from a prior crash, leave the marker intact.
-            if prepared is not None and pointer_flipped:
-                if prepared['revert_pointer_tmp'] is not None:
-                    os.replace(prepared['revert_pointer_tmp'], backup_root / BACKUP_POINTER_NAME)
-                else:
-                    (backup_root / BACKUP_POINTER_NAME).unlink(missing_ok=True)
-                _fsync_directory(backup_root)
+            # Keep the pointed-to generation intact until recovery itself is durable.
+            # If recovery also fails, a retry can still use the complete backup.
             if live_mutated:
-                _restore_live_from_snapshot(cache_dir, rollback_snapshot, move=True)
-            if marker_created:
+                _restore_live_from_snapshot(cache_dir, rollback_snapshot, move=prepared is None)
+            if not recovering_interrupted:
                 in_progress_path.unlink(missing_ok=True)
                 _fsync_directory(backup_root)
             if prepared is not None:
+                # A failed NFS rename may have taken effect on the server.
+                # If the read also fails, leave both generations intact.
+                pointer = backup_root / BACKUP_POINTER_NAME
+                try:
+                    current = pointer.read_text(encoding='utf-8').strip()
+                except FileNotFoundError:
+                    current = None
+                if current == prepared['gen_id']:
+                    if prepared['revert_pointer_tmp'] is not None:
+                        os.replace(prepared['revert_pointer_tmp'], pointer)
+                    else:
+                        pointer.unlink(missing_ok=True)
+                    _fsync_directory(backup_root)
                 prepared['pointer_tmp'].unlink(missing_ok=True)
                 if prepared['revert_pointer_tmp'] is not None:
                     prepared['revert_pointer_tmp'].unlink(missing_ok=True)
@@ -858,12 +863,12 @@ def atomic_publish(stage_dir, cache_dir, spider_lua, luac_files, timestamp):
 
 
 def restore_previous_generation(config=None):
-    """Atomically roll back live cache files to the verified previous backup generation under lock."""
+    """Restore the verified previous backup generation under the writer lock."""
     config = config or load_site_config()
     state = preflight(config, require_writable=True)
     cache_dir = state['cache_dir']
 
-    with cache_lock(state['lock_path'], timeout=config.lock_timeout):
+    with cache_lock(state['lock_path'], timeout=config.lock_timeout) as check_lock:
         verified = _load_verified_backup_generation(cache_dir)
 
         stage_dir = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=cache_dir))
@@ -891,6 +896,7 @@ def restore_previous_generation(config=None):
             # Share the locked .publish-in-progress marker BEFORE the first live write so an
             # abrupt crash mid-rollback prevents a subsequent refresh from overwriting verified B
             # with a half-restored live directory.
+            check_lock()
             _atomic_write_text(in_progress_path, f'rollback:{verified["gen_id"]}\n', mode=0o600)
             _fsync_directory(backup_root)
             try:
@@ -967,7 +973,7 @@ def run_refresh(config=None):
     cache_dir = state['cache_dir']
     modulepath = ':'.join(str(p) for p in config.module_roots)
 
-    with cache_lock(state['lock_path'], timeout=config.lock_timeout):
+    with cache_lock(state['lock_path'], timeout=config.lock_timeout) as check_lock:
         stage_dir = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=cache_dir))
         try:
             os.chmod(stage_dir, 0o700)
@@ -994,6 +1000,7 @@ def run_refresh(config=None):
                     + (f': {detail}' if detail else '')
                 )
             spider_lua, luac_files, timestamp = validate_staged_outputs(stage_dir)
+            check_lock()
             atomic_publish(stage_dir, cache_dir, spider_lua, luac_files, timestamp)
             # Compute publication receipt while STILL holding the exclusive write lock so
             # concurrent writers never observe each other's subsequent generation hashes.
