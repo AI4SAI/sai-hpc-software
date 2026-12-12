@@ -521,7 +521,13 @@ class CudaDriverGuardInstallerTests(unittest.TestCase):
         real.parent.mkdir()
         alias = self.cuda_dir / '12.6'
         alias.symlink_to(real)
-        for original in (b'#%Module', b'#%Module1.0\r\nif {1} {\r\n    set x 1\r\n}'):
+        for original in (
+            b'#%Module',
+            b'#%Module1.0\rif {1} {\r    set x 1\r}',
+            b'#%Module1.0\rset x 1\n',
+            b'#%Module1.0\nif {1} {\n    set x 1\n}',
+            b'#%Module1.0\r\nif {1} {\r\n    set x 1\r\n}',
+        ):
             with self.subTest(original=original), redirect_stdout(io.StringIO()):
                 real.write_bytes(original)
                 real.chmod(0o664)
@@ -534,6 +540,12 @@ class CudaDriverGuardInstallerTests(unittest.TestCase):
                     self.assertEqual((after.st_uid, after.st_gid, after.st_mode),
                                      (before.st_uid, before.st_gid, before.st_mode))
                 self.assertEqual(real.read_bytes(), original)
+
+    def test_remove_previously_guarded_cr_header_with_body(self):
+        # Earlier installers marked a lone CR as missing a newline and appended LF.
+        guarded = '#%Module1.0\r\n' + GUARD.BEGIN_MARKER + '\n' + GUARD.ADDED_NEWLINE
+        guarded += GUARD.END_MARKER + '\nset x 1\n'
+        self.assertEqual(GUARD.remove_guard(guarded), '#%Module1.0\rset x 1\n')
 
     @unittest.skipUnless(shutil.which('tclsh'), 'Tcl interpreter is required')
     def test_continued_header_keeps_comment_and_branch_in_original_scope(self):

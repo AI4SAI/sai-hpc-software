@@ -421,9 +421,10 @@ def apply_guard(original, block):
         if starts[0] != end:
             raise ValueError('Managed CUDA driver guard is outside the module header')
         rest = ''.join(lines[ends[0] + 1:])
-    if not header.endswith('\n') or (starts and lines[end + 1] == ADDED_NEWLINE):
+    missing_newline = not header.endswith(('\r', '\n'))
+    if missing_newline or (starts and lines[end + 1] == ADDED_NEWLINE):
         block = block.replace(BEGIN_MARKER + '\n', BEGIN_MARKER + '\n' + ADDED_NEWLINE, 1)
-    if not header.endswith('\n'):
+    if missing_newline:
         header += '\n'
     return header + block + rest
 
@@ -435,7 +436,8 @@ def remove_guard(original):
         return original
     header = ''.join(lines[:starts[0]])
     rest = ''.join(lines[ends[0] + 1:])
-    if not rest and lines[starts[0] + 1] == ADDED_NEWLINE:
+    # Older guards also marked the LF they appended to an existing CR.
+    if lines[starts[0] + 1] == ADDED_NEWLINE and (not rest or header.endswith('\r\n')):
         header = header.removesuffix('\n')
     return header + rest
 
