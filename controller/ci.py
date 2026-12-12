@@ -95,7 +95,7 @@ def remote_controller_command(root, control, script, *args):
     return ['env', 'SAI_SOFTWARE_ROOT=' + root, 'python3', f'{control}/{script}', *args]
 
 
-def stage_archives(python, upload, root, directory, archives):
+def stage_archives(python, upload, root, directory, archives, prepare=None):
     """Cache lookup is remote; only verified cache misses cross the SSH link."""
     for archive, digest in archives:
         name = Path(archive).name
@@ -108,6 +108,8 @@ def stage_archives(python, upload, root, directory, archives):
             print(f'ARCHIVE_CACHE_HIT {name} {digest}: zero archive upload', flush=True)
             continue
         temporary = f'{directory}/.upload-{uuid.uuid4().hex}-{name}'
+        if prepare:
+            prepare(archive, digest)
         upload(archive, temporary)
         committed = json.loads(python('input_archive_cache.py', 'commit', *arguments,
                                       '--upload', temporary, capture_output=True).stdout)
@@ -487,12 +489,9 @@ def main():
             stage_archives(python, upload, root, f'{task}/input/qe-dependencies', archives)
         if software == "cp2k":
             import cp2k_spack
-            archives = cp2k_spack.cache_source_updates(temporary / 'cp2k-updates')
-            pins = {getattr(cp2k_spack, item + '_ARCHIVE'): getattr(cp2k_spack, item + '_SHA256')
-                    for item in ('WIGNERNJ', 'TBLITE_RELEASE', 'TBLITE_DEVELOPMENT', 'ELPA', 'LIBXC',
-                                 'LIBXS', 'LIBXS_DEVELOPMENT')}
             stage_archives(python, upload, root, f'{task}/input/cp2k-updates',
-                           [(archive, pins[archive.name]) for archive in archives])
+                           [(temporary / 'cp2k-updates' / name, digest) for name, digest in cp2k_spack.source_updates()],
+                           prepare=cp2k_spack.cache_source_update)
     relay.set("prepared", True)
     def emit_run_id():
         if os.environ.get('GITHUB_OUTPUT'):

@@ -29,7 +29,7 @@ class CP2KSourceLayoutTests(unittest.TestCase):
         (self.prefix / "share/sai").mkdir(parents=True)
         (self.source / "CMakeLists.txt").write_text("project(cp2k)\n")
         (self.source / "src/libgrpp_integrals.F").write_text("   USE libgrpp, ONLY: libgrpp_init\n")
-        self.lists = "list(\n APPEND\n CP2K_SRCS_C\n grpp/grpp.c)\nlist(APPEND CP2K_SRCS_F grpp/libgrpp.F)\n"
+        self.lists = "list(\n APPEND\n CP2K_SRCS_C\n grpp/grpp.c)\nlist(APPEND CP2K_SRCS_F grpp/libgrpp.F libgrpp_integrals.F)\n"
         self.include = 'include("${CMAKE_CURRENT_LIST_DIR}/CMakeSources.cmake")\n'
 
     def check(self):
@@ -57,6 +57,23 @@ class CP2KSourceLayoutTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, "proven built in"):
                 (self.source / "src/CMakeLists.txt").write_text(text)
                 self.check()
+
+    def test_moved_integration_must_be_compiled_and_have_a_real_use(self):
+        moved = self.source / "src/pseudopotentials/libgrpp_integrals.F"
+        moved.parent.mkdir()
+        old = self.source / "src/libgrpp_integrals.F"
+        moved.write_bytes(old.read_bytes())
+        cmake = self.source / "src/CMakeLists.txt"
+        cmake.write_text(self.lists.replace(" libgrpp_integrals.F", " pseudopotentials/libgrpp_integrals.F"))
+        evidence = self.check()["evidence"]
+        self.assertEqual(evidence["src/pseudopotentials/libgrpp_integrals.F"], hashlib.sha256(moved.read_bytes()).hexdigest())
+        self.assertNotIn("src/libgrpp_integrals.F", evidence)
+        moved.write_text("! USE libgrpp\n")
+        with self.assertRaisesRegex(ValueError, "integration is absent"):
+            self.check()
+        cmake.write_text(self.lists.replace(" libgrpp_integrals.F", ""))
+        with self.assertRaisesRegex(ValueError, "one compiled"):
+            self.check()
 
     def test_split_layout_still_requires_both_languages_and_fortran_integration(self):
         (self.source / "src/CMakeLists.txt").write_text(self.include)

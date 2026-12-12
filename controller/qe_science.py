@@ -27,6 +27,30 @@ PP_INPUT = """&inputpp
 """
 
 
+NVHPC_LIB = '/opt/devtools/nvidia/hpc_sdk/Linux_x86_64/26.3/compilers/lib'
+
+
+def check_math_cache(cache):
+    for package in ('blas', 'lapack'):
+        entry = f'{package.upper()}_{package}_LIBRARY:FILEPATH={NVHPC_LIB}/lib{package}_lp64.so'
+        if entry not in cache.splitlines():
+            raise ValueError('QE math provider differs from NVHPC LP64: ' + package)
+
+
+def check_math_linkage(name, ldd, dynamic):
+    resolved = dict(re.findall(r'^\s*(\S+) => (\S+)', ldd, re.M))
+    needed = set(re.findall(r'\(NEEDED\).*?\[([^\]]+)\]', dynamic))
+    for package in ('blas', 'lapack'):
+        soname = f'lib{package}_lp64.so.0'
+        if name == 'pw.x' and soname not in needed:
+            raise ValueError('QE pw.x missing direct NVHPC dependency: ' + soname)
+        for lib, path in resolved.items():
+            if re.match(rf'^lib{package}(?:[_.]|$)', lib) and (lib != soname or path != f'{NVHPC_LIB}/{soname}'):
+                raise ValueError('QE math provider differs from NVHPC LP64: ' + path)
+        if soname in needed and resolved.get(soname) != f'{NVHPC_LIB}/{soname}':
+            raise ValueError('QE missing resolved NVHPC provider: ' + soname)
+
+
 def number(text):
     value = float(text.replace('D', 'E').replace('d', 'e'))
     if not math.isfinite(value):
@@ -157,6 +181,7 @@ def inspect(prefix, identity=None):
     if identity['software'] != 'qe' or identity['install_prefix'] != str(prefix):
         raise ValueError('QE installation identity mismatch')
     cache = (data / 'CMakeCache.txt').read_text()
+    check_math_cache(cache)
     for option in ('QE_ENABLE_MPI', 'QE_ENABLE_OPENMP', 'QE_ENABLE_HDF5', 'QE_ENABLE_SCALAPACK', 'QE_ENABLE_OSCDFT'):
         if not re.search('^' + option + ':BOOL=ON$', cache, re.M):
             raise ValueError('required QE build feature missing: ' + option)
@@ -168,6 +193,7 @@ def inspect(prefix, identity=None):
         binary = prefix / 'bin' / name
         ldd = subprocess.check_output(['ldd', binary], text=True)
         dynamic = subprocess.check_output(['readelf', '-d', binary], text=True)
+        check_math_linkage(name, ldd, dynamic)
         if 'not found' in ldd or re.search(r'\((?:RUNPATH|RPATH)\).*?/(?:workspace|input|control)/', dynamic):
             raise ValueError('QE has missing libraries or build-directory loader paths: ' + name)
         if name == 'pw.x':
