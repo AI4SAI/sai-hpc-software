@@ -7,6 +7,7 @@ The optional LAMMPS repository must include the upstream annotated release tag.
 Use 'fixture PREFIX OUTPUT' in the upstream training environment with pytest, then
 'check PREFIX FIXTURE OUTPUT' in an inference environment with NumPy and SciPy.
 Use 'pack PREFIX RESULT OUTPUT.tar.gz' to archive a checked native candidate.
+Requires readelf and, for removing build-specific loader paths, chrpath or patchelf.
 """
 import argparse
 import hashlib
@@ -125,6 +126,47 @@ def portable_owner(member):
     return member
 
 
+def loader_paths(path):
+    report = subprocess.check_output(['readelf', '-dW', path], text=True,
+                                     env=dict(os.environ, LC_ALL='C'))
+    return re.findall(r'\((?:RPATH|RUNPATH)\).*?\[(.*?)\]', report)
+
+
+def relocate(path, allowed):
+    paths = loader_paths(path)
+    if not paths or paths == [allowed]:
+        return
+    # Only touch staged files. Preserve the relative entry, never host library roots.
+    if len(paths) == 1 and allowed in paths[0].split(':') and shutil.which('chrpath'):
+        command = ['chrpath', '-r', allowed]
+    else:
+        command = ['patchelf', '--set-rpath', allowed]
+    subprocess.run([*command, path], check=True, capture_output=True)
+    if loader_paths(path) != [allowed]:
+        raise ValueError(f'could not relocate {path.name}')
+
+
+def verify_archive(path):
+    """Inspect every regular ELF in the finished tarball, including optional helpers."""
+    with tarfile.open(path, 'r:gz') as archive, tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        elf = Path(tmp) / 'member'
+        for member in archive:
+            if not member.isfile():
+                continue
+            with archive.extractfile(member) as stream:
+                magic = stream.read(4)
+                if magic != b'\x7fELF':
+                    continue
+                with elf.open('wb') as output:
+                    output.write(magic)
+                    shutil.copyfileobj(stream, output)
+            relative = Path(member.name).parts[1:]
+            allowed = '$ORIGIN/../lib' if relative == ('bin', 'lmp_spingnn2') else '$ORIGIN'
+            paths = loader_paths(elf)
+            if paths and paths != [allowed]:
+                raise ValueError(f'nonportable runtime search path in {member.name}')
+
+
 def build(args):
     if (args.target != 'cpu') != bool(args.cuda) or (args.cuda and args.mkl):
         raise ValueError('CUDA targets require --cuda, CPU accepts optional --mkl')
@@ -157,6 +199,11 @@ def build(args):
         (stage / 'lib').mkdir()
         for path in (sdk / 'lib').glob('libspingnn2*.so*'):
             path.rename(stage / 'lib' / path.name)
+        for library in (stage / 'lib').iterdir():
+            if not library.is_symlink():
+                relocate(library, '$ORIGIN')
+        if args.lammps:
+            relocate(stage / 'bin/lmp_spingnn2', '$ORIGIN/../lib')
         info['library'] = checksum(stage / 'lib/libspingnn2.so.1')
         (stage / 'share/spingnn.json').write_text(json.dumps(info, sort_keys=True) + '\n')
         verify_runtime(stage, require_lammps=bool(args.lammps))
@@ -224,14 +271,16 @@ def check(prefix, fixture, out):
         command = ['nsys', 'profile', '--trace=cuda,nvtx', '--sample=none', '--cpuctxsw=none',
                    '--output', trace, *command]
     subprocess.run(command, check=True, env=env)
+    checked = dict(inventory=before, science=checksum(out / 'science.json'))
     if info['backend'] == 'cuda':
         stats = subprocess.check_output(['nsys', 'stats', '--report', 'cuda_gpu_kern_sum',
-                                         '--format', 'csv', out / 'trace.nsys-rep'], text=True)
-        science.verify_trace(stats)
-        (out / 'kernels.csv').write_text(stats)
+                                         '--format', 'csv', out / 'trace.nsys-rep'])
+        science.verify_trace(stats.decode())
+        (out / 'kernels.csv').write_bytes(stats)
+        checked['kernels'] = hashlib.sha256(stats).hexdigest()
     if before != inventory(prefix):
         raise ValueError('candidate changed while running science')
-    (out / 'checked.json').write_text(json.dumps(dict(inventory=before, science=checksum(out / 'science.json'))))
+    (out / 'checked.json').write_text(json.dumps(checked))
 
 
 def pack(prefix, result, output):
@@ -239,16 +288,22 @@ def pack(prefix, result, output):
     if output.resolve().is_relative_to(prefix):
         raise ValueError('keep the archive outside the candidate')
     checked = json.loads((result / 'checked.json').read_text())
-    if checked != dict(inventory=inventory(prefix), science=checksum(result / 'science.json')):
-        raise ValueError('candidate or scientific results changed')
-    science.validate(json.loads((result / 'science.json').read_text()))
+    report = (result / 'science.json').read_bytes()
+    current = dict(inventory=inventory(prefix), science=hashlib.sha256(report).hexdigest())
     if info['backend'] == 'cuda':
-        science.verify_trace((result / 'kernels.csv').read_text())
+        stats = (result / 'kernels.csv').read_bytes()
+        current['kernels'] = hashlib.sha256(stats).hexdigest()
+    if checked != current:
+        raise ValueError('candidate or scientific results changed')
+    science.validate(json.loads(report))
+    if info['backend'] == 'cuda':
+        science.verify_trace(stats.decode())
     name = f"spingnn2-{info['source_ref']}-{info['target']}"
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         path = Path(tmp) / 'candidate.tar.gz'
         with tarfile.open(path, 'w:gz') as archive:
             archive.add(prefix, arcname=name, filter=portable_owner)
+        verify_archive(path)
         if checked['inventory'] != inventory(prefix):
             raise ValueError('candidate changed while packaging')
         os.link(path, output)

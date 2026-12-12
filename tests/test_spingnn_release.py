@@ -91,8 +91,9 @@ class StagingTests(unittest.TestCase):
             release.prepare(self.work, self.work / 'unpacked', 'cpu')
         self.assertFalse((self.work / 'unpacked').exists())
 
-    @unittest.skipUnless(shutil.which('cc') and shutil.which('ldd'), 'Linux C toolchain required')
-    def test_pack_preserves_link_and_rejects_changes(self):
+    def stage(self, target='cpu'):
+        if not shutil.which('cc') or not shutil.which('ldd'):
+            self.skipTest('Linux C toolchain required')
         (self.prefix / 'bin').mkdir(parents=True)
         (self.prefix / 'lib').mkdir()
         (self.prefix / 'share').mkdir()
@@ -104,12 +105,16 @@ class StagingTests(unittest.TestCase):
                        input='extern int abi(void); int main(void) {return abi() != 1;}', text=True, check=True)
         link = self.prefix / 'bin/lmp'
         link.symlink_to(binary.name)
-        identity = dict(release.identity('cpu'), library=checksum(library), lammps_commit=release.LAMMPS)
+        identity = dict(release.identity(target), library=checksum(library), lammps_commit=release.LAMMPS)
         (self.prefix / 'share/spingnn.json').write_text(json.dumps(identity))
         evidence = self.work / 'science.json'
         evidence.write_text(json.dumps(sample()))
         (self.work / 'checked.json').write_text(json.dumps(
             dict(inventory=release.inventory(self.prefix), science=checksum(evidence))))
+        return library, binary, link
+
+    def test_pack_preserves_link_and_rejects_changes(self):
+        library, binary, link = self.stage()
         output = self.work / 'candidate.tar.gz'
         release.pack(self.prefix, self.work, output)
         with tarfile.open(output) as archive:
@@ -133,6 +138,54 @@ class StagingTests(unittest.TestCase):
             release.pack(self.prefix, self.work, changed)
         self.assertFalse(changed.exists())
 
+    def test_archive_rejects_build_paths_in_an_extra_elf(self):
+        self.stage()
+        for flag in ('--enable-new-dtags', '--disable-new-dtags'):
+            with self.subTest(flag=flag):
+                helper = self.prefix / 'share/helper'
+                subprocess.run(['cc', '-shared', '-fPIC', '-x', 'c', '-',
+                                f'-Wl,{flag},-rpath,$ORIGIN:{self.work}/builder/lib', '-o', helper],
+                               input='int f(void) {return 42;}', text=True, check=True)
+                (self.work / 'checked.json').write_text(json.dumps(
+                    dict(inventory=release.inventory(self.prefix), science=checksum(self.work / 'science.json'))))
+                output = self.work / (flag + '.tar.gz')
+                with self.assertRaisesRegex(ValueError, 'runtime search path'):
+                    release.pack(self.prefix, self.work, output)
+                self.assertFalse(output.exists())
+
+    @unittest.skipUnless(shutil.which('cc') and (shutil.which('chrpath') or shutil.which('patchelf')),
+                         'requires cc and an ELF path editor')
+    def test_relocated_library_loads_without_the_private_build_path(self):
+        for flag in ('--enable-new-dtags', '--disable-new-dtags'):
+            with self.subTest(flag=flag):
+                library = self.work / (flag + '.so')
+                subprocess.run(['cc', '-shared', '-fPIC', '-x', 'c', '-',
+                                f'-Wl,{flag},-rpath,$ORIGIN:{self.work}/lib', '-o', library],
+                               input='int abi(void) {return 1;}', text=True, check=True)
+                release.relocate(library, '$ORIGIN')
+                self.assertEqual(release.loader_paths(library), ['$ORIGIN'])
+                self.assertEqual(ctypes.CDLL(str(library)).abi(), 1)
+
+    def test_pack_rejects_another_valid_kernel_report(self):
+        self.stage('sm80')
+        out = self.work / 'result'
+        out.mkdir()
+        row = '10,105,1,105,105,105,105,0,sp2_evaluate\n'
+
+        def run_science(command, **kwargs):
+            (out / 'science.json').write_text(json.dumps(sample()))
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(release.subprocess, 'check_output', return_value=row.encode()), \
+             patch.object(release, 'verify_runtime', return_value=release.identity('sm80')), \
+             patch.object(release.subprocess, 'run', side_effect=run_science):
+            release.check(self.prefix, self.work, out)
+        release.pack(self.prefix, out, self.work / 'first.tar.gz')
+        (out / 'kernels.csv').write_text(row.replace(',1,', ',2,'))
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            release.pack(self.prefix, out, self.work / 'second.tar.gz')
+        self.assertFalse((self.work / 'second.tar.gz').exists())
+
     @unittest.skipUnless(os.getenv('SPINGNN_TEST_CACHE'), 'requires local upstream input archives')
     def test_pinned_cpu_build_and_load(self):
         subprocess.run([sys.executable, '-B', CONTROL / 'spingnn_release.py', 'build',
@@ -142,5 +195,11 @@ class StagingTests(unittest.TestCase):
         self.assertFalse((self.prefix / 'lib/cmake').exists())
         library = ctypes.CDLL(str(self.prefix / 'lib/libspingnn2.so.1'))
         self.assertEqual(library.sp2_abi_version(), 1)
+        paths = release.loader_paths(self.prefix / 'lib/libspingnn2.so.1')
+        self.assertIn(paths, ([], ['$ORIGIN']))
+        archive = self.work / 'cpu-runtime.tar.gz'
+        with tarfile.open(archive, 'w:gz') as output:
+            output.add(self.prefix, arcname='runtime')
+        release.verify_archive(archive)
         with self.assertRaisesRegex(ValueError, 'LAMMPS'):
             release.verify_runtime(self.prefix, require_lammps=True)
