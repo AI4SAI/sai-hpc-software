@@ -1,5 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Check the indexed graph interface without compiling CUDA or running inference.
+# This entry point is also usable against an extracted SDK on a CPU host.
+if [[ ${1:-} == --check-indexed-sdk ]]; then
+  : "${DEEPMD_ROOT:?}"
+  exec g++ -std=c++14 -fsyntax-only -I"$DEEPMD_ROOT/include/deepmd" -x c++ - <<'CPP'
+#include "DeepPot.h"
+#include <cstdint>
+
+void check(deepmd::DeepPot& pot, double* output, const std::int64_t* types,
+           const std::uint32_t* sources, const float* edges, const std::int64_t* rows,
+           const std::int64_t* order, const double* coord, const double* cell,
+           std::int64_t atoms, std::int64_t storage) {
+  (void)deepmd::canonical_index_width(atoms);
+  (void)pot.has_long_range();
+  pot.compute_canonical_graph_gpu(output, output, nullptr, output, types,
+      sources, DP_CANONICAL_INDEX32, edges, rows, rows, order, coord,
+      nullptr, nullptr, cell, atoms, atoms, storage, nullptr);
+}
+CPP
+fi
 : "${INSTALL_PREFIX:?}" "${BUILD_JOBS:?}" "${GPUMD_CUDA_ARCH:?}"
 cd /workspace/source/src
 test -s makefile

@@ -46,6 +46,9 @@ build)
       >> "$INSTALL_PREFIX/share/sai/runtime-env.sh"
   fi
   source "$INSTALL_PREFIX/share/sai/runtime-env.sh"
+  if [[ -n ${7:-} ]]; then
+    bash /control/gpumd_build.sh --check-indexed-sdk
+  fi
   bash /control/gpumd_build.sh
   printf '%s\n' "$sha" > "$INSTALL_PREFIX/share/sai/source-sha"
   printf '%s\n' "$target" > "$INSTALL_PREFIX/share/sai/target"
