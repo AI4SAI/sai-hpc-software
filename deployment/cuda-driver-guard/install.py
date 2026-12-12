@@ -20,14 +20,15 @@ import tempfile
 
 BEGIN_MARKER = '# BEGIN SAI CUDA DRIVER GUARD'
 END_MARKER = '# END SAI CUDA DRIVER GUARD'
+ADDED_NEWLINE = '# Guard supplied the header newline\n'
 DEFAULT_MODULE_DIR = Path('/opt/modules/modulefiles/devtools/cuda')
 DEFAULT_DRIVER_VERSION_FILES = (
     '/sys/module/nvidia/version',
     '/proc/driver/nvidia/version',
 )
 
-# Official NVIDIA CUDA Toolkit Release Notes (Table 3, Linux x86_64) exact
-# minimum native driver version and PTX ISA version for every supported release.
+# Toolkit driver versions from NVIDIA release notes, used as conservative
+# site thresholds. They are not minor-version compatibility or JIT minima.
 # Two-part module names (e.g. "12.4") normalize to their GA release ("12.4.0").
 # Unknown point/update releases never fall back silently to a lower GA threshold.
 CUDA_RELEASE_SPECS = {
@@ -96,6 +97,8 @@ def tcl_quote(value):
         ('$', '\\$'),
         ('[', '\\['),
         (']', '\\]'),
+        ('{', '\\{'),
+        ('}', '\\}'),
         ('\n', '\\n'),
         ('\r', '\\r'),
         ('\t', '\\t'),
@@ -403,10 +406,23 @@ def _locate_managed_block(original):
 def apply_guard(original, block):
     """Insert or replace the managed guard block immediately after the #%Module header."""
     lines, starts, ends = _locate_managed_block(original)
+    # A Tcl comment can span multiple physical lines.
+    end = 1
+    while True:
+        line = lines[end - 1].rstrip('\r\n')
+        if (len(line) - len(line.rstrip('\\'))) % 2 == 0:
+            break
+        if end == len(lines):
+            raise ValueError('Unterminated Tcl module header continuation')
+        end += 1
+    header = ''.join(lines[:end])
+    rest = ''.join(lines[end:])
     if starts:
-        return ''.join(lines[:starts[0]]) + block + ''.join(lines[ends[0] + 1:])
-    header = lines[0]
-    rest = ''.join(lines[1:])
+        if starts[0] != end:
+            raise ValueError('Managed CUDA driver guard is outside the module header')
+        rest = ''.join(lines[ends[0] + 1:])
+    if not header.endswith('\n') or (starts and lines[end + 1] == ADDED_NEWLINE):
+        block = block.replace(BEGIN_MARKER + '\n', BEGIN_MARKER + '\n' + ADDED_NEWLINE, 1)
     if not header.endswith('\n'):
         header += '\n'
     return header + block + rest
@@ -417,7 +433,11 @@ def remove_guard(original):
     lines, starts, ends = _locate_managed_block(original)
     if not starts:
         return original
-    return ''.join(lines[:starts[0]]) + ''.join(lines[ends[0] + 1:])
+    header = ''.join(lines[:starts[0]])
+    rest = ''.join(lines[ends[0] + 1:])
+    if not rest and lines[starts[0] + 1] == ADDED_NEWLINE:
+        header = header.removesuffix('\n')
+    return header + rest
 
 
 def checksum(data):
@@ -492,6 +512,7 @@ def _canonical_group_identity(resolved, group_entries):
 def discover_targets(
     module_dir,
     *,
+    removing=False,
     versions=None,
     policy=None,
     include_app_runtime=False,
@@ -570,7 +591,7 @@ def discover_targets(
                 if policy is not None
                 else ('warn' if is_protected else 'block')
             )
-            block = render_guard_block(
+            block = None if removing else render_guard_block(
                 canonical_ver,
                 policy=effective_policy,
                 min_driver=min_driver,
@@ -586,7 +607,7 @@ def discover_targets(
                 'aliases': tuple(aliases),
                 'policy': effective_policy,
                 'original': record['original'],
-                'updated': apply_guard(record['original'], block),
+                'updated': None if removing else apply_guard(record['original'], block),
                 'removed': remove_guard(record['original']),
                 'stat': record['stat'],
             })
@@ -633,7 +654,7 @@ def discover_targets(
                 if policy is not None
                 else ('warn' if is_protected else 'block')
             )
-            block = render_guard_block(
+            block = None if removing else render_guard_block(
                 effective_ver,
                 policy=effective_policy,
                 min_driver=min_driver,
@@ -649,7 +670,7 @@ def discover_targets(
                 'aliases': (ver,) if ver != effective_ver else (),
                 'policy': effective_policy,
                 'original': original,
-                'updated': apply_guard(original, block),
+                'updated': None if removing else apply_guard(original, block),
                 'removed': remove_guard(original),
                 'stat': info,
             })
@@ -660,11 +681,14 @@ def discover_targets(
 
 
 @contextmanager
-def locked_directory(directory):
-    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+def locked_module(target):
+    # Linux NFS needs a writable regular file for an exclusive flock.
+    descriptor = os.open(target, os.O_RDWR | os.O_NOFOLLOW)
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX)
-        yield descriptor
+        if not os.path.samestat(os.fstat(descriptor), target.stat()):
+            raise ValueError(f'Modulefile replaced while waiting for lock: {target}')
+        yield
     finally:
         os.close(descriptor)
 
@@ -682,7 +706,6 @@ def atomic_write_preserving_meta(target, content, info):
             temporary = Path(stream.name)
             stream.write(data)
             stream.flush()
-            os.fsync(stream.fileno())
             if os.geteuid() == 0:
                 os.fchown(stream.fileno(), info.st_uid, info.st_gid)
             else:
@@ -696,6 +719,7 @@ def atomic_write_preserving_meta(target, content, info):
                             'run as a member of that group or as root.'
                         ) from error
             os.fchmod(stream.fileno(), stat.S_IMODE(info.st_mode))
+            os.fsync(stream.fileno())
         os.replace(temporary, target)
         temporary = None
         dir_fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
@@ -756,6 +780,7 @@ def run_action(
 ):
     targets, deferred = discover_targets(
         module_dir,
+        removing=mode == 'remove',
         versions=versions,
         policy=policy,
         include_app_runtime=include_app_runtime,
@@ -799,7 +824,7 @@ def run_action(
     changed = 0
     for item in targets:
         target = item['resolved_path']
-        with locked_directory(target.parent):
+        with locked_module(target):
             rechecked, current, info = read_module_target(item['entry_path'])
             if rechecked != target:
                 raise ValueError(f'Modulefile symlink changed during {mode}: {item["entry_path"]}')
@@ -809,6 +834,8 @@ def run_action(
             if current == desired:
                 print(f'cuda/{item["version"]} ({target}): already unchanged')
                 continue
+            if os.geteuid() not in (0, info.st_uid):
+                raise PermissionError(f'Cannot preserve modulefile owner on {target}')
             saved = backup_original(resolved_backup_dir, Path(module_dir), item, current.encode('utf-8'))
             atomic_write_preserving_meta(target, desired, info)
             changed += 1
