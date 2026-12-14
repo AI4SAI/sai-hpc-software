@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+prefix=$(dirname "$(dirname "$(readlink -f "$0")")")
+unset PYTHONHOME PYSCF_EXT_PATH VIRTUAL_ENV LD_PRELOAD
+export CUDA_HOME=/opt/devtools/nvidia/cuda-12.6.3
+export CUDA_PATH="$CUDA_HOME" PATH="$CUDA_HOME/bin:/usr/bin:/bin"
+export LD_LIBRARY_PATH="$prefix/python/cutensor/lib:$CUDA_HOME/lib64"
+export PYTHONPATH="$prefix/python" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+export PYSCF_CONFIG_FILE="$prefix/share/sai/empty.py"
+exec /opt/apps/conda_env/byteqc/main/bin/python3.11 -B -S "$@"
