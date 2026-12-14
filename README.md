@@ -15,6 +15,11 @@ SIF build/acceptance workflow for adding NEP CPU and CUDA Kokkos pair styles to
 the installed LAMMPS 30Sep2026 release. It reuses that LAMMPS build and provides
 a minimal, administrator-installed addon module.
 
+[OpenMM 8.6.1](deployment/openmm-8.6.1/README.md) is a manual native release for
+the three V100 partitions. Inside a supported Slurm allocation, load
+`openmm/8.6.1-auto` for the source-built Python bindings and CPU/CUDA plugins.
+It reuses site Python 3.12 and CUDA 12.4.1 and is outside daily tracking.
+
 ## Container contract
 
 The application controller does **not** mount host source/build/install trees writable. A build uses the pre-provisioned

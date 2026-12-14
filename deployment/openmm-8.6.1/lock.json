@@ -1,0 +1,12 @@
+{
+  "version": "8.6.1",
+  "source_sha": "b399af4725573963b46d6c1083fdcf7a37615857",
+  "source_ref": "8.6.1",
+  "python": "/opt/devtools/anaconda3/bin/python",
+  "python_version": "3.12.7",
+  "numpy_version": "1.26.4",
+  "cuda": "/opt/devtools/nvidia/cuda-12.4.1",
+  "cython_file": "Cython-3.0.12-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+  "cython_sha256": "0faa5e39e5c8cdf6f9c3b1c3f24972826e45911e7f5b99cf99453fca5432f45e",
+  "cython_url": "https://files.pythonhosted.org/packages/0d/72/743730d7c46b4c85abefb93187cbbcb7aae8de288d7722b990db3d13499e/Cython-3.0.12-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+}
