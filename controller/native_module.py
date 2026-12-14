@@ -17,8 +17,8 @@ from pathlib import Path, PurePosixPath
 import re
 import stat
 
-from release_contract import (APP_STEMS, MAX_BUILD_ID, SOFTWARE, TRACKS, allowed_partitions,
-                              validate_identity)
+from release_contract import (APP_STEMS, DELIVERY_SOFTWARE, MAX_BUILD_ID, TRACKS,
+                              allowed_partitions, validate_identity)
 
 
 _PREPEND = frozenset(("PATH", "LD_LIBRARY_PATH", "LIBRARY_PATH", "CPATH",
@@ -83,11 +83,11 @@ def _install_prefix(value):
     path = _absolute(value)
     parts = path.parts
     legacy = (len(parts) == 7 and parts[1:3] == ("opt", "software") and
-              parts[3] in SOFTWARE and parts[4] in TRACKS and
+              parts[3] in DELIVERY_SOFTWARE and parts[4] in TRACKS and
               re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", parts[5]) and
               len(parts[5]) <= MAX_BUILD_ID and parts[6] in allowed_partitions(parts[3]))
     current = False
-    if len(parts) == 6 and parts[1:3] == ("opt", "apps") and parts[3] in SOFTWARE:
+    if len(parts) == 6 and parts[1:3] == ("opt", "apps") and parts[3] in DELIVERY_SOFTWARE:
         stem = APP_STEMS.get(parts[3], parts[3])
         for track in TRACKS:
             head = f"{stem}-{track}-"
@@ -148,7 +148,7 @@ def validate_native_entry(entry, *, allowed_prefixes=()):
         managed_dependencies.append(dep_prefix)
     if identity["schema"] == 2:
         for root in external_paths:
-            for software in SOFTWARE:
+            for software in DELIVERY_SOFTWARE:
                 family = PurePosixPath("/opt/apps") / software
                 stem = APP_STEMS.get(software, software)
                 managed = any(str(root).startswith(f"{family}/{stem}-{track}-") for track in TRACKS)
@@ -183,7 +183,7 @@ def validate_native_entry(entry, *, allowed_prefixes=()):
     for value in modules:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]*(?:/[A-Za-z0-9][A-Za-z0-9_.+-]*)+", value):
             raise ValueError("dependency module must be an exact safe name/version")
-        if value.split("/", 1)[0] in SOFTWARE or value.split("/", 1)[0] == "apptainer":
+        if value.split("/", 1)[0] in DELIVERY_SOFTWARE or value.split("/", 1)[0] == "apptainer":
             raise ValueError("native dependencies cannot load the delivered software or a container launcher")
     prepend = runtime["prepend"]
     if not isinstance(prepend, dict) or any(name not in _PREPEND for name in prepend):

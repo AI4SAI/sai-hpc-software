@@ -46,6 +46,11 @@ SOFTWARE = {
     "lammps": {"repository": "lammps/lammps", "development_ref": "develop",
                "targets": GPU_TARGETS},
 }
+# Manual releases share the native delivery contract without joining daily CI.
+DELIVERY_SOFTWARE = {
+    **SOFTWARE,
+    "openmm": {"repository": "openmm/openmm", "targets": GPU_TARGETS},
+}
 STACK_SOFTWARE = frozenset(("deepmd-kit", "lammps"))
 MAX_VERSION_LABEL = 64
 MAX_BUILD_ID = 106
@@ -168,9 +173,9 @@ def _sha(value, length, field):
 
 
 def _software(software):
-    if not isinstance(software, str) or software not in SOFTWARE:
+    if not isinstance(software, str) or software not in DELIVERY_SOFTWARE:
         raise ValueError("unregistered software")
-    return SOFTWARE[software]
+    return DELIVERY_SOFTWARE[software]
 
 
 def _track(track):
@@ -238,6 +243,8 @@ def make_identity(software, track, source_ref, source_sha, source_version,
         raise ValueError("unsupported installation layout schema")
     profile = _software(software)
     _track(track)
+    if software not in SOFTWARE and (track != "release" or layout_schema != SCHEMA):
+        raise ValueError("manual delivery requires a native release")
     _source_ref(source_ref)
     _sha(source_sha, 40, "source_sha")
     _sha(recipe_sha256, 64, "recipe_sha256")
@@ -297,7 +304,9 @@ def resolve_tracks(software, tracks=TRACKS, resolver=_resolve_source):
     channel absence. Network failures and all other resolution errors propagate.
     The caller decides whether a skipped channel is acceptable for its workflow.
     """
-    profile = _software(software)
+    if not isinstance(software, str) or software not in SOFTWARE:
+        raise ValueError("unregistered tracking software")
+    profile = SOFTWARE[software]
     if isinstance(tracks, (str, bytes)):
         raise ValueError("tracks must be a sequence of release track names")
     try:

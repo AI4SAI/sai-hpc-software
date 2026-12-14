@@ -214,6 +214,29 @@ class IdentityTests(unittest.TestCase):
         values.update(changes)
         return contract.make_identity(**values)
 
+    def test_manual_openmm_delivery_does_not_enter_daily_builds(self):
+        import daily_plan
+        import native_module
+        self.assertNotIn('openmm', contract.SOFTWARE)
+        self.assertNotIn('openmm', daily_plan.plan('all', 'release', '16v100-avx2'))
+        with self.assertRaises(ValueError):
+            daily_plan.plan('openmm')
+        resolver = Mock()
+        with self.assertRaises(ValueError):
+            contract.resolve_tracks('openmm', resolver=resolver)
+        resolver.assert_not_called()
+        with self.assertRaises(ValueError):
+            self.identity(software='openmm', target='16v100-avx2', track='development')
+        selectors = set()
+        for target in contract.GPU_TARGETS:
+            identity = self.identity(software='openmm', target=target)
+            self.assertEqual(contract.validate_identity(identity), identity)
+            selectors.add(native_module.render_native_selector(identity))
+        self.assertEqual(len(selectors), 1)
+        for target in ('dsprhbm', 'a100'):
+            with self.assertRaises(ValueError):
+                self.identity(software='openmm', target=target)
+
     def test_all_software_have_exact_tracks_targets_and_real_partitions(self):
         profile = json.loads((ROOT / "profiles/software-tracking.json").read_text())
         self.assertEqual(profile["schema"], 1)
