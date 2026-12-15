@@ -72,6 +72,13 @@ build)
   python3 /recipe/inventory.py "$prefix" /results/payload.json
   python3 /control/cp2k_overlay_sync.py build
   ;;
+verify-installed)
+  # Recovery uses a private copy of a terminated build with successful upstream CTest.
+  # No compiler, install or source modification is performed in this phase.
+  bash /recipe/verify.sh "$prefix" /results/build-accept /workspace/recovery-consumers /test-env/bin/python3
+  python3 /recipe/inventory.py "$prefix" /results/payload.json
+  python3 /control/cp2k_overlay_sync.py build
+  ;;
 pack)
   bash /control/create_rootfs.sh /workspace/export
   mkdir -p "/workspace/export$(dirname "$prefix")"

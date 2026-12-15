@@ -78,6 +78,11 @@ python3 deployment/libxc-7.2.1/build.py qualify /absolute/original-run
 
 ## 管理员交付
 
+若构建和上游 CTest 已完成，仅后续验收失败，可在相同分区、相同 CPU 型号的 Slurm
+分配中执行 `build.py recover <原运行目录> --run-id <新唯一标识>`。它拒绝仍运行的构建和
+失败或跳过的上游测试，复制原 overlay 后重新验收、封装并验证导出；原镜像、日志和失败记录保留。
+这条路径不重编 Libxc，也不允许跳过当前验收门槛。
+
 实际作业成功结束后生成交付目录，例如：
 
 ```bash

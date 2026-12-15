@@ -26,6 +26,35 @@ inventory=load('libxc_sif_inventory','inventory.py')
 
 
 class LibxcSifTests(unittest.TestCase):
+    def test_recovery_refuses_a_running_original(self):
+        with tempfile.TemporaryDirectory() as temp:
+            run=Path(temp)
+            (run/'job.id').write_text('123\n')
+            with patch.object(build.subprocess,'check_output',return_value='RUNNING\n'):
+                with self.assertRaisesRegex(ValueError,'must have terminated'):
+                    build.check_recovery(run,{'partition':'4V100'})
+
+    def test_recovery_requires_matching_cpu_and_successful_upstream_tests(self):
+        with tempfile.TemporaryDirectory() as temp:
+            run=Path(temp)
+            (run/'results').mkdir()
+            (run/'job.id').write_text('123\n')
+            cpu=json.dumps({'lscpu':[{'field':'Model name:','data':'CPU-A'}]})
+            other=json.dumps({'lscpu':[{'field':'Model name:','data':'CPU-B'}]})
+            (run/'results/cpu.json').write_text(cpu)
+            with patch.object(build.subprocess,'check_output',side_effect=['FAILED\n',other]):
+                with self.assertRaisesRegex(ValueError,'CPU differs'):
+                    build.check_recovery(run,{'partition':'DSPRHBM'})
+            for marker in ['<failure/>','<skipped/>','<error/>']:
+                (run/'results/cpu-ctest.xml').write_text('<testsuite><testcase>'+marker+'</testcase></testsuite>')
+                with patch.object(build.subprocess,'check_output',side_effect=['FAILED\n',cpu]):
+                    with self.assertRaisesRegex(ValueError,'upstream tests'):
+                        build.check_recovery(run,{'partition':'DSPRHBM'})
+            (run/'results/cpu-ctest.xml').write_text('<testsuite><testcase/></testsuite>')
+            (run/'results/cpu-CMakeCache.txt').write_text('completed build')
+            with patch.object(build.subprocess,'check_output',side_effect=['FAILED\n',cpu]):
+                self.assertEqual(build.check_recovery(run,{'partition':'DSPRHBM'}),'123')
+
     def test_requalification_refuses_failed_build_acceptance(self):
         with tempfile.TemporaryDirectory() as temp:
             run=Path(temp)

@@ -100,6 +100,13 @@ private scratch and selected with `NVLOCALRC`, so no writable home is required.
 
 ## Administrator delivery
 
+If the build and upstream CTest completed but later qualification failed, run
+`build.py recover <original-run> --run-id <new-unique-id>` inside a Slurm allocation
+on the same partition and CPU model. It refuses active builds and failed/skipped upstream
+tests, copies the original overlay, then verifies, packs and tests the export. Original
+images, logs and failures are retained. This path neither recompiles Libxc nor bypasses
+the current qualification gates.
+
 After the jobs finish successfully:
 
 ```bash

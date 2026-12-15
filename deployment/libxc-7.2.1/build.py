@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compile Libxc at its final prefix inside a managed overlay and qualify its SIF."""
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -8,6 +9,7 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = Path(__file__).resolve().parent
@@ -184,11 +186,67 @@ def qualify_existing(run):
     qualify_image(run,request,Path(artifact['path']),artifact['sha256'])
 
 
+def check_recovery(original, request):
+    job=(original/'job.id').read_text().strip()
+    state=subprocess.check_output(['sacct','-X','-j',job,'-nP','--format=State'],text=True).strip()
+    if state not in {'COMPLETED','FAILED','TIMEOUT','OUT_OF_MEMORY'}:
+        raise ValueError('original build must have terminated: '+state)
+    cpu=json.loads(subprocess.check_output(['lscpu','-J'],text=True))
+    built=json.loads((original/'results/cpu.json').read_text())
+    model=lambda info: next(x['data'] for x in info['lscpu'] if x['field']=='Model name:')
+    if model(cpu)!=model(built):
+        raise ValueError('recovery CPU differs from native build')
+    backends=['cpu'] if request['partition']=='DSPRHBM' else ['cpu','cuda']
+    for backend in backends:
+        cases=ET.parse(original/'results'/(backend+'-ctest.xml')).getroot().findall('.//testcase')
+        if not cases or any(c.find('failure') is not None or c.find('error') is not None
+                            or c.find('skipped') is not None or c.get('status')=='notrun' for c in cases):
+            raise ValueError('original upstream tests did not all pass: '+backend)
+        if not (original/'results'/(backend+'-CMakeCache.txt')).is_file():
+            raise ValueError('original completed build configuration missing: '+backend)
+    return job
+
+
+def recover_overlay(original, run_id):
+    original,request=setup_run(original,require_original_recipe=False)
+    with (original/'.libxc-recovery.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        job=check_recovery(original,request)
+        run=PROJECT/'runs'/safe_name(run_id+'-'+request['partition'])
+        run.mkdir(mode=0o700)
+        for name in ['input','results','runtime','apptainer-cache']:
+            (run/name).mkdir()
+        private_scratch(run/'runtime')
+        private_scratch(run/'apptainer-cache')
+        # The original overlay, receipts and failed tests remain untouched.
+        execute(['cp','--reflink=auto','--sparse=always',original/'work.ext3',run/'work.ext3'])
+        execute(['cp','-a',str(original/'results')+'/.',run/'results/original'])
+        execute(['cp',original/'results/cpu.json',run/'results/cpu.json'])
+        for backend in (['cpu'] if request['partition']=='DSPRHBM' else ['cpu','cuda']):
+            for suffix in ['-ctest.xml','-CMakeCache.txt']:
+                execute(['cp',original/'results'/(backend+suffix),run/'results'/(backend+suffix)])
+        files=recipe_files()
+        request=dict(request,recovery={'original_run':str(original),'original_build_job':job,
+                     'job':os.environ['SLURM_JOB_ID'],'recipe_files':files})
+        write(run/'input/request.json',request)
+        (run/'job.id').write_text(os.environ['SLURM_JOB_ID']+'\n')
+        run,request=setup_run(run,require_original_recipe=False)
+        execute(container(run,request,['bash','/recipe/entry.sh','verify-installed'],overlay=run/'work.ext3'))
+        pack_image(run,request)
+        if recipe_files()!=files:
+            raise ValueError('recovery recipe changed during execution')
+
+
 def run_build(run):
     run,request=setup_run(run)
     overlay=run/'work.ext3'
     execute([APPTAINER,'overlay','create','--fakeroot','--sparse','--size','12288',overlay])
     execute(container(run,request,['bash','/recipe/entry.sh','build'],overlay=overlay))
+    pack_image(run,request)
+
+
+def pack_image(run,request):
+    overlay=run/'work.ext3'
     execute(container(run,request,['bash','/recipe/entry.sh','pack'],overlay=overlay))
     squashfs=run/'final.squashfs'
     with squashfs.open('xb') as stream:
@@ -213,7 +271,11 @@ if __name__=='__main__':
     submit_parser.add_argument('--test-env',type=Path,required=True)
     sub.add_parser('run').add_argument('run',type=Path)
     sub.add_parser('qualify',help='retest an already built SIF inside a matching Slurm allocation').add_argument('run',type=Path)
+    recovery=sub.add_parser('recover',help='qualify and pack a completed build in a private copy of its overlay')
+    recovery.add_argument('run',type=Path)
+    recovery.add_argument('--run-id',required=True)
     args=parser.parse_args()
     if args.action=='submit': submit(args)
     elif args.action=='qualify': qualify_existing(args.run)
+    elif args.action=='recover': recover_overlay(args.run,args.run_id)
     else: run_build(args.run)
