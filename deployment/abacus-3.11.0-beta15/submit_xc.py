@@ -25,6 +25,15 @@ def main():
     previous = (build / 'job.id').read_text().strip()
     if not previous.isdecimal():
         raise ValueError('invalid build job receipt')
+    build_rows = subprocess.check_output(['sacct', '-X', '-n', '-P', '-j', previous,
+                                          '-o', 'JobIDRaw,State,ExitCode'], text=True).splitlines()
+    build_row = next(row.split('|') for row in build_rows if row.startswith(previous + '|'))
+    if build_row[1] == 'COMPLETED' and build_row[2] == '0:0':
+        dependency = []
+    elif build_row[1] in ('RUNNING', 'PENDING', 'COMPLETING'):
+        dependency = ['#SBATCH --dependency=afterok:' + previous]
+    else:
+        raise ValueError('build is not running or successfully completed')
     task = root / 'runtime-tests' / (build.name + '-xc')
     if args.retry_after:
         candidates = [task, *task.parent.glob(task.name + '-after-*')]
@@ -49,7 +58,7 @@ def main():
                  '#SBATCH --account=proj-sai-hpc-software', '#SBATCH --partition=' + partition,
                  '#SBATCH --qos=' + ('flood-1o2gpu' if partition == '16V100' else 'rush-1o2gpu'),
                  '#SBATCH --nodes=1', '#SBATCH --ntasks=1', '#SBATCH --gpus-per-node=1',
-                 '#SBATCH --time=60', '#SBATCH --dependency=afterok:' + previous,
+                 '#SBATCH --time=60', *dependency,
                  '#SBATCH --kill-on-invalid-dep=yes', '#SBATCH --export=NIL',
                  '#SBATCH --chdir=' + str(task), '#SBATCH --output=' + str(task / 'slurm-%j.log'),
                  'set -eo pipefail', 'umask 077',
