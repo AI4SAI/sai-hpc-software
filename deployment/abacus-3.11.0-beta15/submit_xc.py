@@ -41,6 +41,8 @@ def main():
                  '#SBATCH --chdir=' + str(task), '#SBATCH --output=' + str(task / 'slurm-%j.log'),
                  'set -eo pipefail', 'umask 077',
                  'export PATH=/usr/local/bin:/usr/bin:/bin',
+                 'source /etc/profile.d/lmod.sh',
+                 'module --ignore_cache load apptainer/1.4.4',
                  'export SAI_SOFTWARE_ROOT=' + q(str(root)),
                  'mkdir -p apptainer-tmp apptainer-cache',
                  'export APPTAINER_TMPDIR=' + q(str(task / 'apptainer-tmp')),
