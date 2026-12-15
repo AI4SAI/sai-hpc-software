@@ -31,7 +31,7 @@ for backend in cpu cuda; do
   mode=cpu
   options=()
   if [[ "$backend" == cuda ]]; then mode=host; options=(--reference "$out/cpu-grid.npz"); fi
-  "$python" "$recipe/check_grid.py" "$mode" "$out/$backend-grid.npz" "${options[@]}" > "$out/$backend-grid.log" 2>&1
+  "$python" "$recipe/check_grid.py" "$mode" "$out/$backend-grid.npz" --suite common "${options[@]}" > "$out/$backend-grid.log" 2>&1
   nvf=/opt/devtools/nvidia/hpc_sdk/Linux_x86_64/26.3/compilers/bin/nvfortran
   wrapper=$installed/fortran/nvhpc26.3
   "$nvf" "$recipe/consumer.f90" -I"$wrapper/include" -L"$wrapper/lib" -L"$installed/lib" -lxcf03 -lxc -o "$scratch/$backend-nvfortran"
@@ -47,7 +47,7 @@ for backend in cpu cuda; do
       -L/opt/devtools/nvidia/cuda-12.4.1/lib64 -lcudart -o "$scratch/nvfortran-gpu"
     LD_LIBRARY_PATH="$wrapper/lib:$LD_LIBRARY_PATH" "$scratch/nvfortran-gpu" > "$out/nvfortran-gpu.log"
     # Preserve interface evidence even when the strict scientific comparison fails.
-    "$python" "$recipe/check_grid.py" device "$out/device-grid.npz" --reference "$out/cpu-grid.npz" > "$out/device-grid.log" 2>&1
+    "$python" "$recipe/check_grid.py" device "$out/device-grid.npz" --suite common --reference "$out/cpu-grid.npz" > "$out/device-grid.log" 2>&1
   fi
   ldd "$installed/lib/libxc.so" > "$out/$backend-ldd.txt"
   if grep -q 'not found' "$out/$backend-ldd.txt"; then exit 1; fi

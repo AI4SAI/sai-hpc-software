@@ -1,6 +1,15 @@
 # Libxc 7.2.1：SIF 构建与管理员手动预装
 
-验收仍在进行，见[当前证据与阻塞](STATUS.zh.md)。
+验收仍在进行，见[当前证据与待办](STATUS.zh.md)。
+
+主人确认的预装验收范围为构建、上游测试、C/C++/GNU/NVHPC Fortran 接口、实际 CUDA 调用，
+以及 LDA、PBE、HSE06、LC-wPBE、SCAN、TPSS 的数值检查。`check_grid.py --suite common`
+执行这组门槛，保留原有容差和可用导数阶数。这里的 HSE06 检查限 Libxc 负责的部分，
+不代表整个 HSE 精确交换或 ABACUS 端到端验证。
+
+OFR2 的人工低密度、零梯度高阶导数网格属于额外诊断，不阻塞通用预装。
+`--suite ofr2-diagnostic` 仍可独立复现并如实返回失败；已有原始数组和高精度诊断保留。
+当前不修改上游泛函、不放宽常用泛函容差，也不承诺修复 OFR2。没有删除库中的 OFR2 功能。
 
 本配方在真实 SAI 计算节点上，**于文件型可写 overlay 内编译**，直接安装到最终路径：
 
@@ -50,7 +59,7 @@ CPU 作业申请八核、16 GiB，并发三路编译；GPU 作业单路编译，
 
 先运行未改断言的上游 CTest，再检查安装后的 CMake C/C++/Fortran 消费者、
 GNU/NVHPC Fortran 和 CPU/GPU 泛函值及导数。数值网格包含 LDA、PBE、HSE06、
-LC-wPBE、SCAN、TPSS、OFR2，自旋/非自旋、精确自旋分界点、小梯度及低密度。
+LC-wPBE、SCAN、TPSS，自旋/非自旋、精确自旋分界点、小梯度及低密度。
 CUDA 路径使用真实设备数组；Fortran GPU 测试检查显存分配、复制返回值和解析 LDA 结果。
 同样的检查分别在最终 SIF 和私有导出的原生目录执行；导出文件须与编译产物逐字节一致。
 

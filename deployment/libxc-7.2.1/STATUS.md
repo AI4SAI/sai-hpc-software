@@ -1,7 +1,17 @@
 # Qualification status — 2026-12-15 03:36 UTC
 
-A CPU pilot manifest has been prepared; the full GPU release remains blocked.
+A CPU pilot manifest has been prepared; full GPU SIF partition delivery is in progress.
 No public installation has been performed.
+
+## Latest owner decision: OFR2 does not block deployment
+
+The 03:36 UTC records below remain historical evidence. Their OFR2 release-blocking
+conclusion is superseded by the owner's decision. Deployment gates are builds, upstream
+tests, interfaces, real GPU calls and common functionals (LDA/PBE/HSE06/LC-wPBE/SCAN/TPSS).
+The synthetic OFR2 boundary grid is additional diagnostics; upstream numerical stability
+is outside this deployment repair scope. Failure evidence is retained. Common-functional
+tolerances and derivative orders remain unchanged, and Libxc source is unmodified.
+HSE06 checks cover only the Libxc contribution.
 
 ## New evidence
 

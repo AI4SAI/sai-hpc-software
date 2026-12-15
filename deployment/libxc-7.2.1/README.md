@@ -1,6 +1,18 @@
 # Libxc 7.2.1: SIF builds and manual native preinstallation
 
-Qualification is in progress; see [current evidence and blockers](STATUS.md).
+Qualification is in progress; see [current evidence and remaining work](STATUS.md).
+
+The owner-approved deployment scope is successful builds, upstream tests, C/C++/GNU/NVHPC
+Fortran interfaces, real CUDA calls, and numerical checks for LDA, PBE, HSE06, LC-wPBE,
+SCAN and TPSS. `check_grid.py --suite common` applies these gates with the original
+tolerances and available derivative orders. HSE06 here covers the Libxc contribution,
+not full exact exchange or an end-to-end ABACUS HSE calculation.
+
+The synthetic low-density, zero-gradient OFR2 high-derivative grid is an additional
+diagnostic and does not block general deployment. `--suite ofr2-diagnostic` can still
+reproduce the issue and return failure independently; original arrays and high-precision
+diagnostics are retained. No upstream functional changes, common-suite tolerance changes
+or OFR2 repair are required. OFR2 remains available in the library.
 
 This recipe builds Libxc **inside a managed file-backed overlay**, on the actual
 SAI compute partition, at its final path:
@@ -62,7 +74,7 @@ submitted checkout or use another checkout for later revisions.
 
 Each build runs upstream CTest with unchanged assertions, then checks installed
 CMake C/C++/Fortran consumers, GNU and NVHPC Fortran, and CPU/GPU functional values
-and derivatives. The grid covers LDA, PBE, HSE06, LC-wPBE, SCAN, TPSS and OFR2,
+and derivatives. The grid covers LDA, PBE, HSE06, LC-wPBE, SCAN and TPSS,
 polarized/unpolarized densities, exact spin ties, and small gradients/densities.
 CUDA evaluation uses actual device arrays. Fortran GPU tests check allocation,
 copy status and analytic LDA results. The same checks run against the final SIF
