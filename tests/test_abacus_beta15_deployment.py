@@ -122,3 +122,27 @@ class AbacusBeta15DeploymentTests(baseline.AbacusDeploymentTests):
         self.assertEqual(list(self.physical.iterdir()), [])
 
 
+
+class InheritedQualificationTests(unittest.TestCase):
+    def test_inheritance_rejects_changed_image_inventory_reference_or_module(self):
+        import copy
+        import sys
+        spec = importlib.util.spec_from_file_location('beta15_verify', PACKAGE / 'verify-rehearsal.py')
+        verifier = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {'install': deploy}):
+            spec.loader.exec_module(verifier)
+        delivery = dict(partition='4V100', image_sha256='image', installations=[dict(prefix='/opt/test')],
+                        publication_sha256='science', gpu_xc_sha256='xc')
+        arguments = [delivery, copy.deepcopy(delivery), {'files': ['library']}, {'files': ['library']},
+                     {'cases': ['pw']}, {'cases': ['pw']}, 'module', 'module']
+        verifier.require_same_qualification(*arguments)
+        for index in (1, 3, 5, 7):
+            changed = copy.deepcopy(arguments)
+            if index == 1:
+                changed[index]['image_sha256'] = 'changed'
+            elif isinstance(changed[index], dict):
+                changed[index]['extra'] = 'changed'
+            else:
+                changed[index] = 'changed'
+            with self.subTest(field=index), self.assertRaises(ValueError):
+                verifier.require_same_qualification(*changed)

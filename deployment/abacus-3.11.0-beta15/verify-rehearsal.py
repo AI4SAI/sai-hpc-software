@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Independently verify completed private native installation jobs."""
+import argparse
 import json
 import math
 from pathlib import Path
@@ -11,15 +12,57 @@ sys.dont_write_bytecode = True
 import install as deployment
 
 
+def require_same_qualification(current, previous, plan, previous_plan, reference, previous_reference,
+                               module_sha, previous_module_sha):
+    keys = ('partition', 'image_sha256', 'installations', 'publication_sha256', 'gpu_xc_sha256')
+    deployment.require(all(current.get(key) == previous.get(key) for key in keys),
+                       'inherited image or scientific evidence differs')
+    deployment.require(plan == previous_plan, 'inherited runtime inventory differs')
+    deployment.require(reference == previous_reference, 'inherited native reference differs')
+    deployment.require(module_sha == previous_module_sha, 'inherited module differs')
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--inherit-package', type=Path)
+    args = parser.parse_args()
     package = deployment.PACKAGE
     root = package.parent / (package.name + '-rehearsal')
     release = deployment.load_release()
     deployment.preflight(release, package, root / 'physical', installed=True)
     results = {}
+    inherited = None
+    if args.inherit_package:
+        source = args.inherit_package.absolute()
+        deployment.plain(source)
+        deployment.require(source != package and source.is_relative_to(deployment.ORIGIN / 'tasks'),
+                           'invalid inherited package')
+        # Independently reread the old raw results using its frozen verifier before reuse.
+        subprocess.run(['python3', '-B', str(source / 'verify-rehearsal.py')], check=True)
+        inherited = json.loads((source / 'private-install-acceptance.json').read_text())
+        old_release = json.loads((source / 'release.json').read_text())
+        deployment.require(inherited['verified'] is True and
+            inherited['release_sha256'] == deployment.digest(source / 'release.json'), 'old release changed')
+        old_plans = {row['prefix']: row for row in json.loads((source / 'runtime-plan.json').read_text())['installations']}
+        old_references = json.loads((source / 'native-reference.json').read_text())['partitions']
+        new_references = json.loads((package / 'native-reference.json').read_text())['partitions']
+        old_deliveries = {row['partition']: row for row in old_release['deliveries']}
+        for filename in ('install.py', 'install.sh'):
+            deployment.require(deployment.digest(package / filename) == deployment.digest(source / filename),
+                               'installer changed since inherited qualification')
     for delivery in release['deliveries']:
         partition = delivery['partition']
         output = root / partition
+        if inherited is not None and partition in inherited['partitions']:
+            spec, = delivery['installations']
+            require_same_qualification(delivery, old_deliveries[partition],
+                deployment.runtime_plan(release)[spec['prefix']], old_plans[spec['prefix']],
+                new_references[partition], old_references[partition],
+                deployment.digest(package / deployment.MODULE.name), deployment.digest(source / deployment.MODULE.name))
+            deployment.require(not output.exists(), 'both fresh and inherited rehearsal exist')
+            results[partition] = dict(inherited['partitions'][partition], inherited_from=str(source),
+                inherited_acceptance_sha256=deployment.digest(source / 'private-install-acceptance.json'))
+            continue
         job = (output / 'job.id').read_text().strip()
         deployment.require(job.isdecimal(), 'invalid job id')
         rows = subprocess.check_output(['sacct', '-X', '-n', '-P', '-j', job,

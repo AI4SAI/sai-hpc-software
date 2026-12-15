@@ -45,14 +45,19 @@ def install():
           module_sha256=deployment.digest(target), physical_root=str(PHYSICAL), verified=True))
 
 
-def submit():
+def submit(partitions=None):
     release = deployment.load_release()
     deployment.require((ROOT / 'install.json').exists(), 'private install required')
     reference = json.loads((PACKAGE / 'native-reference.json').read_text())
     deployment.require(reference['release_sha256'] == deployment.digest(PACKAGE / 'release.json'),
                        'wrong native reference')
+    allowed = {d['partition'] for d in release['deliveries']}
+    selected = set(partitions) if partitions else allowed
+    deployment.require(bool(selected) and selected <= allowed, 'invalid rehearsal selection')
     for delivery in release['deliveries']:
         partition = delivery['partition']
+        if partition not in selected:
+            continue
         output = ROOT / partition
         if output.exists():
             print(partition, 'existing task; not resubmitting', flush=True)
@@ -172,8 +177,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['install', 'submit', 'run'])
     parser.add_argument('partition', nargs='?')
+    parser.add_argument('--partitions', nargs='+', choices=deployment.PARTITIONS)
     args = parser.parse_args()
     if args.action == 'run':
         run(args.partition)
+    elif args.action == 'submit':
+        submit(args.partitions)
     else:
-        globals()[args.action]()
+        install()
