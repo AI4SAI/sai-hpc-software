@@ -27,8 +27,10 @@ def main():
         raise ValueError('invalid build job receipt')
     task = root / 'runtime-tests' / (build.name + '-xc')
     if args.retry_after:
-        old = task
-        if (old / 'job.id').read_text().strip() != str(args.retry_after):
+        candidates = [task, *task.parent.glob(task.name + '-after-*')]
+        matches = [p for p in candidates if (p / 'job.id').is_file()
+                   and (p / 'job.id').read_text().strip() == str(args.retry_after)]
+        if len(matches) != 1:
             raise ValueError('retry does not name this build qualification')
         rows = subprocess.check_output(['sacct', '-X', '-n', '-P', '-j', str(args.retry_after),
                                         '-o', 'JobIDRaw,State,ExitCode'], text=True).splitlines()

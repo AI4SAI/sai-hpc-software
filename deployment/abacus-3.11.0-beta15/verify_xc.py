@@ -83,7 +83,7 @@ def main():
     base += ['--bind', str(output) + ':/qualification:rw', '--bind', str(output / 'tmp') + ':/tmp:rw',
              '--env', 'TMPDIR=/tmp', '--env', 'OMP_NUM_THREADS=1',
              '--env', 'CUDA_VISIBLE_DEVICES=' + os.environ.get('CUDA_VISIBLE_DEVICES', '0')]
-    call(base + [args.artifact, '/bin/cp', '-a', prefix + '/share/sai/benchmark-cases', '/qualification/fixtures'])
+    call(base + ['--pwd', '/', args.artifact, '/usr/bin/cp', '-a', prefix + '/share/sai/benchmark-cases', '/qualification/fixtures'])
     evidence = dict(identity=identity, image_sha256=manifest['sha256'], job=os.environ['SLURM_JOB_ID'],
                     libxc_sha256=hash_file(root / 'lib/libxc.so'), cases={})
     for name, source, functional in [('pbe', 'pw', 'GGA_X_PBE+GGA_C_PBE'),
@@ -102,7 +102,7 @@ def main():
                       'export LD_PRELOAD=/qualification/xc_audit.so; exec "$1/bin/abacus"')
             with (directory / 'abacus.log').open('w') as log:
                 call(base + ['--pwd', '/qualification/' + directory.name, args.artifact,
-                             '/bin/bash', '-ec', script, 'bash', prefix], stdout=log, stderr=subprocess.STDOUT,
+                             '/usr/bin/bash', '-ec', script, 'bash', prefix], stdout=log, stderr=subprocess.STDOUT,
                      timeout=900)
             pair[backend] = result(directory)
             calls = sum(row['device_calls'] for row in pair[backend]['audit'])
