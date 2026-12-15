@@ -1,68 +1,61 @@
-# Libxc 7.2.1 验收进度 — 北京时间 2026-12-15 16:55
+# Libxc 7.2.1 预装交付验收 — 2026-12-15
 
-16:55 更新：旧构建 3652418 超时；两卡续编 3658688 已获 12 核、92 GiB，但在编译前因 overlay I/O 错误失败。只读文件系统检查确认大量损坏，故保留原始证据、不复用该缓存。已提交干净源码的两卡六路新构建 3661463，已在 8v100v0n07 运行，实际 12 核、92 GiB，限时 120 分钟；CPU 编译完成，24 项上游测试仍在执行，CUDA 尚未完成。配方 81b6d6b 的 12 项专项测试及两项云端 CI 均通过。17:10 北京时间继续跟进。
+已完成五个分区的实际构建、SIF/原生导出和管理员私有安装验收。8A100M80 按主人决定复用 8A100M40 产物，没有独立的 Libxc 构建或科学测试。本任务未写公共安装、未使用 saiuser01。
 
-DSPRHBM CPU 与 4V100、16V100、8A100M40 的 CPU/CUDA 已完成 SIF、原生导出及管理员私有安装验收，可交付这四个分区。8V100V0 仍在构建；M80 按主人决定复用 M40，尚未公共安装。OFR2 人工边界诊断不阻塞预装。
+## 交付与安装
 
-## 验收范围
+SAI 统一目录：
+`/org/org-open-sai/proj-sai-hpc-software/tasks/libxc-7.2.1-sif-delivery-20261215/unified-bundle`
 
-检查构建、未改断言的上游测试、C/C++、GNU 13.3 与 NVHPC 26.3 Fortran、真实 GPU 调用，以及 LDA/PBE/HSE06/LC-wPBE/SCAN/TPSS。common 套件覆盖 12 个泛函、两种自旋模式、404 个数组，保留原容差和可用导数阶数。HSE06 仅检查 Libxc 贡献，不代表完整精确交换或 ABACUS/CP2K 端到端验收。
+目录内包含 `release.json`、`export.py`、`install-libxc-7.2.1.sh`、双语报告、配方说明、原始验收证据及 `SHA256SUMS`；清单引用项目 runs 目录中的五个不可变 SIF，安装时须保留这些镜像。
 
-OFR2 低密度、零梯度高阶导数问题保留为上游数值诊断；未修改或删除泛函、未放宽 common 容差。历史 OFR2 发布阻塞结论已被主人最新范围取代。
+管理员在 SAI 执行：
+```bash
+cd /org/org-open-sai/proj-sai-hpc-software/tasks/libxc-7.2.1-sif-delivery-20261215/unified-bundle
+bash install-libxc-7.2.1.sh check
+bash install-libxc-7.2.1.sh install
+```
+脚本默认只检查，只有 `install` 才写公共路径。它核验清单、镜像及导出文件，拒绝覆盖不同内容的现有安装或模块，不改变默认版本。
 
-## SIF 与管理员导出
+最终库路径：`/opt/devtools/libxc/7.2.1/<实编分区>/{cpu,cuda}-gnu13`。
+模块路径：`/opt/modules/modulefiles/devtools/libxc/7.2.1-{cpu,cuda}-auto.lua`。
+模块按 `SLURM_JOB_PARTITION` 选择库，并检查实际 CPU 型号；M80 指向 M40 路径。
+```bash
+module use /opt/modules/modulefiles/devtools
+module load libxc/7.2.1-cpu-auto
+# 明确支持 Libxc 主机/设备初始化的程序可改用：
+# module load libxc/7.2.1-cuda-auto
+```
+GNU Fortran 使用普通 include/lib；NVHPC 26.3 使用 `LIBXC_NVFORTRAN_ROOT` 下独立的 include/lib。两种编译器的 `.mod` 不可混用。CUDA 版须由程序明确选择 `XC_FLAGS_ON_HOST` 或 `XC_FLAGS_ON_DEVICE`，不能仅凭链接 CUDA 库认为程序已使用 GPU。
 
-| 分区 | 作业 | 状态 |
-| --- | --- | --- |
-| DSPRHBM | 3650987、3651220、3651313、3653705 | CPU 上游 24/24；SIF、原生导出、管理员私有复制及模块加载/卸载通过 |
-| 4V100 | 3651069 → 3653231、3653704 | CPU 24/24、CUDA 20/20；overlay、SIF、原生导出及管理员私有安装均通过 |
-| 16V100 | 3652395、3658434 | CPU 24/24、CUDA 20/20；三条验收路径与管理员私有安装通过 |
-| 8A100M40 | 3652399、3658435 | CPU 24/24、CUDA 20/20；三条验收路径与管理员私有安装通过 |
-| 8V100V0 | 3652418 → 3658688 → 3661463 | 旧作业超时、缓存损坏；干净重编运行中，CPU 编译完成，上游测试进行中，尚未验收 |
-| 8A100M80 | 3652455 已取消 | 按主人决定复用 M40 产物；无独立实测，模块映射已实现，待最终打包 |
+## 分区验收
 
-4V100 恢复 3653231 在 4v100n21 成功完成（10 分 27 秒），CPU 型号核对通过。原节点排期过长，故解除了待运行作业的节点绑定，没有重复提交。r7 配方复制原 overlay 至新目录，保留旧日志，不重编 Libxc。SIF 和原生导出 common 404 数组通过，device 最大容差比 0.0310382；管理员演练 3653704（4v100n32，52 秒）及 3653705（d9470n03，3 秒）均 COMPLETED 0:0，模块加载/卸载和私有产物实际消费者通过。
+| 分区 | 原生 CPU 目标 | 上游 CPU/CUDA 测试 | 构建/恢复作业 | 管理员私有验收 |
+| --- | --- | --- | --- | --- |
+| DSPRHBM | sapphirerapids，AVX-512 | 24/24；无 CUDA | 3650987、3651220 | 3651313、3653705 |
+| 4V100 | znver4，AVX-512 | 24/24、20/20 | 3651069 → 3653231 | 3653704 |
+| 16V100 | znver3，AVX2 | 24/24、20/20 | 3652395 | 3658434 |
+| 8A100M40 | znver3，AVX2 | 24/24、20/20 | 3652399 | 3658435 |
+| 8V100V0 | skylake-avx512，AVX-512 | 24/24、20/20 | 3661463 | 3664025 |
+| 8A100M80 | 复用 M40 | 无独立 Libxc 测试 | 无独立构建 | 模块映射复用；无独立实测 |
 
-项目运行目录：runs/libxc721-sif-20261215-{r1-DSPRHBM,r3-4V100,r7-recovery-4V100,r6-<partition>}。CPU 试验包位于 tasks/libxc-7.2.1-sif-delivery-20261215/cpu-pilot，不含 GPU 分区。最终清单只纳入三条验收路径及 Slurm 均通过的分区；公共路径由管理员手动复制，本任务不使用 saiuser01、不写公共安装。
+五个实编分区均在计算节点原生优化，构建在 SIF overlay 的最终路径完成，随后校验不可变 SIF 及导出产物。表中管理员作业均成功退出；最终私有目录为同级 `private-unified`，各分区导出文件与已验收清单逐项一致。前四个分区继承相同镜像和文件清单的既有管理员证据；新 8V100V0 在最终统一私有目录重验，并验证相同安装重复执行及模块加载/卸载。
 
-## 新增 16V100 与 A100M40 验收
+3661463 使用 2 GPU 对应的 12 核、92 GiB，以六路编译在 59 分 16 秒内完成整个构建与三路验收；MaxRSS 32,438,952 KiB（约 30.94 GiB）。这不是严格配对的编译性能基准。8V SIF SHA256：`2b7cbc3f15da140759f48f932d8920c279e340f92f39981b3af48d85f41f3529`。
 
-3652395（3:05:32）和 3652399（2:57:36）均成功，CPU/CUDA 上游各 24/24、20/20；overlay、SIF、导出原生三条路径的 C/C++、GNU/NVHPC Fortran、真实 GPU 和 common 404 数组通过，device 最大容差比均 0.0486903。新私有安装演练 3658434（16v100n77，15 秒）及 3658435（8a100m40n01，10 秒）通过模块加载/卸载及实际消费者，3658434 另验证重复安装。原 DSPRHBM/4V100 使用相同已验收 SIF，沿用 3653705/3653704 的证据，不重复构建。
+M80 硬件依据为历史 GPU4PySCF 作业 3618932 的原始 lscpu 日志：8a100m80n01 与 M40 构建节点同为 AMD Ryzen Threadripper PRO 5975WX 32-Cores，支持 AVX2。该记录仅证明硬件背景，不能替代 M80 的 Libxc 数值实测。清单以 `partition_aliases` 单列复用；模块保留严格 CPU 型号检查。GCC 13 将 4V100 的实际 9950X3D 识别为 znver4；编译器标签不等同于物理 CPU 代际。
 
-## 当前管理员包
+## 接口、数值与适用范围
 
-SAI 路径：/org/org-open-sai/proj-sai-hpc-software/tasks/libxc-7.2.1-sif-delivery-20261215/four-partition-bundle。release.json 含 DSPRHBM CPU，以及 4V100、16V100、8A100M40 CPU/CUDA；当前包不含 8V100V0 或 8A100M80；主人决定等 8V100V0 验收完成，再统一交付，并让 M80 复用 M40。管理员在该目录先运行 sha256sum -c SHA256SUMS，再运行 python3 export.py 检查，最后手动执行 python3 export.py --install 复制到公共 /opt；本任务未执行公共复制。私有演练目录为同级 private-four-partition。
+- GCC/GFortran 13.3.0、CUDA 12.4.1、NVHPC 26.3；共享 CPU/CUDA 库，MAXORDER=4；CUDA 内含 SM70 和 SM80 原生设备代码。
+- C/C++、GNU 和独立 NVHPC Fortran 的实际程序通过；GPU 分区包含真实设备分配、复制和 Libxc 设备调用，CPU/CUDA CMake 消费者分别 3/3、5/5。
+- LDA、PBE、HSE06、LC-wPBE、SCAN、TPSS 的 common 套件共 12 泛函、两种自旋模式、404 数组通过，按泛函能力验证导数，容差未放宽。GPU device 相对容差占用最大约 0.04870，低于判定失败的 1；8V 为 0.03104。
+- HSE06 仅验证 Libxc 的贡献，不包含完整精确交换，也不代表 ABACUS beta15 或 CP2K 端到端验收；跨节点、任意泛函和其他 Fortran 编译器未覆盖。
 
-4V100 SIF SHA256：da2297a5629e08210aa83ff7e8e7c29d6ea07965b46e0940fe4b2456ef63894b。SIF 文件仍在 release.json 指向的项目 runs 目录，须保留。未来扩展分区会改变自动模块内容，现脚本会拒绝覆盖不同模块；管理员需另行审核模块更新，不应盲目覆盖。
+## 来源、云端配方与保留记录
 
-## 原生参考与优化
+官方 7.2.1 源码提交 `f5607cc42224b6bfcba61c04d938f4fbee918cc9`；源码包 SHA256 `fc85672f1bc617152075732e64590fc5120526d726a4aa9b6b8489a341783455`。使用 `-O3 -march=native -mtune=native`，不启用 fast-math，关闭浮点收缩；未修改上游泛函。
 
-原生参考不能替代 SIF 验收。证据位于 /org/org-open-sai/proj-sai-hpc-software/tasks/libxc-7.2.1-native-20261215。
+可复用配方在 AI4SAI/sai-hpc-software 的 `Stardust0831/libxc-7.2.1-sif` 分支、`deployment/libxc-7.2.1`。构建快照 r10 对应 81b6d6b，含 M80 映射的交付快照 r11 对应 8ac8768。13 项专项 Python 测试及 12 个 Lua 模块模拟场景通过；8ac8768 两项云端 CI 49501826277、49501826195 成功。提交作者和提交者已核对 Jiacheng Xu / Stardust0831。
 
-- 3652379（4V100）、3652380（8A100M40）、3652381（8V100V0）成功完成，CPU、CUDA host/device 各 404 个 common 数组通过；设备最大容差比依次为 0.03104、0.04869、0.03104。
-- 3651940（V100）、3651941（A100）通过 CPU CMake 3/3、CUDA CMake 5/5，包含真实 C/C++ 设备 LDA 至四阶导数、GNU/NVHPC Fortran GPU LDA、SM70/SM80 检查。
-- DSPRHBM、16V100、4V100、8V100V0、8A100M40 原生 CPU 各通过 24/24 上游测试。
-
-| 分区 | GCC 原生架构 | AVX2 | AVX512F |
-| --- | --- | --- | --- |
-| DSPRHBM | sapphirerapids | 开 | 开 |
-| 4V100 | znver4 | 开 | 开 |
-| 8V100V0 | skylake-avx512 | 开 | 开 |
-| 16V100、8A100M40 | znver3 | 开 | 关 |
-| 8A100M80 | 复用 M40 的 znver3 产物 | 继承 M40 | 继承 M40；无独立 Libxc 实测 |
-
-以上是实际节点的编译器设置，不是性能测试。GCC 13 的 znver4 名称不等于实际 CPU 代际；模块另核对实测 CPU 型号。
-
-## 保留失败及恢复
-
-OFR2 旧失败 3649941、3649943、3650213、3651069 保留。密度 1e-8、零 sigma/lapl 的非极化 v2sigma2，上游 50/100/200 位参考约 -1.226e10，CPU 约 -6.714e13，GPU 约 1.539e14；CPU 也偏离参考。这一边界高阶导数不属于预装门槛。
-
-原生 16V100 3649844 内存不足，早期 SIF 使用单路编译；新两卡作业有 92 GiB，使用受限六路并行。只读 SIF 的 NVHPC 初始化由私有 NVLOCALRC 修复，错误选项尝试 3651193 保留，3651220 恢复通过；接口测试的模块目录和 Fortran 整数组传参修复由 3651940/3651941 验证。
-
-## M80 复用与剩余验收
-
-历史 GPU4PySCF 作业 3618932 的原始 lscpu 日志确认 8a100m80n01 使用 AMD Ryzen Threadripper PRO 5975WX 32-Cores，与 M40 的 Libxc 构建相同，均支持 AVX2。此记录仅用于硬件兼容核对，不是 M80 的 Libxc 科学验收。日志来源为 /home/stardust/gpu4pyscf-191-sm7080-20261214/admin/evidence/logs/water-3618932.log。
-
-prepare.py 的 --reuse-m80 将复用单列为 partition_aliases，不伪造 M80 构建条目。CPU/CUDA 模块指向 M40 安装路径，仍检查实际 CPU 型号。13 项 Python 专项测试通过；SAI Lua 运行时的 12 个模拟模块场景通过，覆盖路由、拒绝不匹配 CPU、无分区和卸载。这不是计算节点的 M80 实测。
-
-并行构建配方 81b6d6b 的两项云端 CI（49498990700、49498991006）通过。早期全仓本地测试的 3 项失败、17 项错误与基线一致，不称全仓通过。8V100V0 完成后仍须检查 CUDA 上游测试、三条验收路径及管理员私有安装，并生成统一包；不重复提交现有作业。17:10 北京时间同对话继续。OFR2 不阻塞，公共安装留给管理员。
+保留 OFR2 人工低密度、零梯度高阶导数诊断；CPU/GPU 均可偏离上游高精度参考，按主人决定不阻塞预装，不更改上游泛函。旧 8V 作业 3652418 超时，3658688 因损坏 overlay 挂载失败；只读 fsck 日志保留，没有复用该缓存。最终演练 3663780 在 n14 无验收输出且诊断步骤遇到 Slurm 启动错误，取消后由 3664025 重验。其他历史接口、内存及只读容器失败和恢复记录保留在 CONTINUE.md 与原项目运行目录。
