@@ -15,11 +15,19 @@ test ! -w /control
 test ! -w /input/fixed
 test ! -w /opt/devtools/gcc/13.3.0
 case "${1:?phase}" in
-build)
-  test ! -e "$prefix"
+build|resume-build)
   printf '%s  %s\n' fc85672f1bc617152075732e64590fc5120526d726a4aa9b6b8489a341783455 /input/fixed/libxc-7.2.1.tar.bz2 | sha256sum -c -
-  mkdir /workspace/source
-  tar -xf /input/fixed/libxc-7.2.1.tar.bz2 -C /workspace/source --strip-components=1
+  if [[ "$1" == build ]]; then
+    test ! -e "$prefix"
+    mkdir /workspace/source
+    tar -xf /input/fixed/libxc-7.2.1.tar.bz2 -C /workspace/source --strip-components=1
+  else
+    python3 /recipe/resume_cache.py /workspace/build-cuda/CMakeCache.txt "$prefix/cuda-gnu13"
+    test -f "$prefix/cpu-gnu13/lib/libxc.so"
+    test -f "$prefix/cpu-gnu13/fortran/nvhpc26.3/lib/libxcf03.so"
+    find /workspace/build-cuda -name '*.o' -printf '%P\n' > /results/reused-objects.txt
+    test -s /results/reused-objects.txt
+  fi
   src=/workspace/source
   lscpu -J > /results/cpu.json
   gcc -march=native -mtune=native -Q --help=target > /results/gcc-native.txt
@@ -33,6 +41,8 @@ build)
     nvcc --version > /results/nvcc-version.txt
   fi
   for backend in "${backends[@]}"; do
+    # The matching CPU installation already passed upstream CTest. Keep it intact.
+    if [[ "$1" == resume-build && "$backend" == cpu ]]; then continue; fi
     build=/workspace/build-$backend
     installed=$prefix/$backend-gnu13
     options=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$installed"
@@ -51,7 +61,9 @@ build)
     else
       options+=(-DENABLE_CUDA=OFF)
     fi
-    cmake -S "$src" -B "$build" "${options[@]}" > /results/$backend-configure.log 2>&1
+    if [[ "$1" == build ]]; then
+      cmake -S "$src" -B "$build" "${options[@]}" > /results/$backend-configure.log 2>&1
+    fi
     cmake --build "$build" --parallel "$BUILD_JOBS" > /results/$backend-build.log 2>&1
     cmake --install "$build" > /results/$backend-install.log 2>&1
     ctest --test-dir "$build" --output-on-failure --parallel 2 --output-junit /results/$backend-ctest.xml > /results/$backend-ctest.log 2>&1

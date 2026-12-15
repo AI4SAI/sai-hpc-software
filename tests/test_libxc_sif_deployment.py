@@ -23,9 +23,33 @@ def load(name,filename):
 build=load('libxc_sif_build','build.py')
 export=load('libxc_sif_export','export.py')
 inventory=load('libxc_sif_inventory','inventory.py')
+resume_cache=load('libxc_resume_cache','resume_cache.py')
 
 
 class LibxcSifTests(unittest.TestCase):
+    def test_incremental_resume_requires_passed_cpu_but_not_unfinished_cuda_tests(self):
+        with tempfile.TemporaryDirectory() as temp:
+            run=Path(temp)
+            (run/'results').mkdir()
+            (run/'job.id').write_text('123\n')
+            cpu=json.dumps({'lscpu':[{'field':'Model name:','data':'CPU-A'}]})
+            (run/'results/cpu.json').write_text(cpu)
+            (run/'results/cpu-ctest.xml').write_text('<testsuite><testcase/></testsuite>')
+            (run/'results/cpu-CMakeCache.txt').write_text('completed CPU build')
+            with patch.object(build.subprocess,'check_output',side_effect=['TIMEOUT\n',cpu]):
+                self.assertEqual(build.check_recovery(run,{'partition':'8V100V0'},unfinished=True),'123')
+            (run/'results/completed.json').write_text('{}')
+            with patch.object(build.subprocess,'check_output',side_effect=['COMPLETED\n',cpu]):
+                with self.assertRaisesRegex(ValueError,'already qualified'):
+                    build.check_recovery(run,{'partition':'8V100V0'},unfinished=True)
+
+    def test_incremental_resume_rejects_wrong_cached_source(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cache=Path(temp)/'CMakeCache.txt'
+            cache.write_text('CMAKE_HOME_DIRECTORY:INTERNAL=/other/source\n')
+            with self.assertRaisesRegex(ValueError,'CMAKE_HOME_DIRECTORY'):
+                resume_cache.validate(cache,'/opt/devtools/libxc/7.2.1/8V100V0/cuda-gnu13')
+
     def test_recovery_refuses_a_running_original(self):
         with tempfile.TemporaryDirectory() as temp:
             run=Path(temp)

@@ -90,7 +90,7 @@ def submit(args):
 def container(run, request, payload, *, image=None, overlay=None, runtime=False):
     image = image or Path(LOCK['base_image'])
     command = container_command(image, payload, overlay=overlay, control=CONTROL,
-        jobs=3 if request['partition']=='DSPRHBM' else 1,
+        jobs=request.get('build_jobs',3 if request['partition']=='DSPRHBM' else 1),
         gpu=request['partition']!='DSPRHBM', runtime=run/'runtime' if runtime else None,
         extra_binds=[(PACKAGE,'/recipe'), (Path(request['input']),'/input/fixed'),
                      (run/'input','/input/job'),(Path(request['test_env']),'/test-env')])
@@ -186,17 +186,19 @@ def qualify_existing(run):
     qualify_image(run,request,Path(artifact['path']),artifact['sha256'])
 
 
-def check_recovery(original, request):
+def check_recovery(original, request, *, unfinished=False):
     job=(original/'job.id').read_text().strip()
     state=subprocess.check_output(['sacct','-X','-j',job,'-nP','--format=State'],text=True).strip()
-    if state not in {'COMPLETED','FAILED','TIMEOUT','OUT_OF_MEMORY'}:
+    if state.split()[0] not in {'COMPLETED','FAILED','TIMEOUT','OUT_OF_MEMORY','CANCELLED'}:
         raise ValueError('original build must have terminated: '+state)
     cpu=json.loads(subprocess.check_output(['lscpu','-J'],text=True))
     built=json.loads((original/'results/cpu.json').read_text())
     model=lambda info: next(x['data'] for x in info['lscpu'] if x['field']=='Model name:')
     if model(cpu)!=model(built):
         raise ValueError('recovery CPU differs from native build')
-    backends=['cpu'] if request['partition']=='DSPRHBM' else ['cpu','cuda']
+    if unfinished and (original/'results/completed.json').exists():
+        raise ValueError('original already qualified; do not rebuild')
+    backends=['cpu'] if unfinished or request['partition']=='DSPRHBM' else ['cpu','cuda']
     for backend in backends:
         cases=ET.parse(original/'results'/(backend+'-ctest.xml')).getroot().findall('.//testcase')
         if not cases or any(c.find('failure') is not None or c.find('error') is not None
@@ -205,6 +207,38 @@ def check_recovery(original, request):
         if not (original/'results'/(backend+'-CMakeCache.txt')).is_file():
             raise ValueError('original completed build configuration missing: '+backend)
     return job
+
+
+def resume_overlay(original, run_id, jobs):
+    if not 1 <= jobs <= 6:
+        raise ValueError('resume compiler count must be between 1 and 6')
+    original,request=setup_run(original,require_original_recipe=False)
+    if request['partition']=='DSPRHBM':
+        raise ValueError('incremental resume is for an unfinished CUDA build')
+    with (original/'.libxc-recovery.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        job=check_recovery(original,request,unfinished=True)
+        run=PROJECT/'runs'/safe_name(run_id+'-'+request['partition'])
+        run.mkdir(mode=0o700)
+        for name in ['input','results','runtime','apptainer-cache']:
+            (run/name).mkdir()
+        private_scratch(run/'runtime')
+        private_scratch(run/'apptainer-cache')
+        execute(['cp','--reflink=auto','--sparse=always',original/'work.ext3',run/'work.ext3'])
+        execute(['cp','-a',str(original/'results')+'/.',run/'results/original'])
+        for name in ['cpu.json','cpu-ctest.xml','cpu-ctest.log','cpu-CMakeCache.txt',
+                     'gcc-native.txt','gcc-version.txt','gfortran-version.txt','nvcc-version.txt']:
+            execute(['cp',original/'results'/name,run/'results'/name])
+        files=recipe_files()
+        request=dict(request,build_jobs=jobs,resume={'original_run':str(original),
+                     'original_build_job':job,'job':os.environ['SLURM_JOB_ID'],'recipe_files':files})
+        write(run/'input/request.json',request)
+        (run/'job.id').write_text(os.environ['SLURM_JOB_ID']+'\n')
+        run,request=setup_run(run,require_original_recipe=False)
+        execute(container(run,request,['bash','/recipe/entry.sh','resume-build'],overlay=run/'work.ext3'))
+        pack_image(run,request)
+        if recipe_files()!=files:
+            raise ValueError('resume recipe changed during execution')
 
 
 def recover_overlay(original, run_id):
@@ -274,8 +308,13 @@ if __name__=='__main__':
     recovery=sub.add_parser('recover',help='qualify and pack a completed build in a private copy of its overlay')
     recovery.add_argument('run',type=Path)
     recovery.add_argument('--run-id',required=True)
+    resume=sub.add_parser('resume',help='continue an unfinished CUDA build in a private overlay copy')
+    resume.add_argument('run',type=Path)
+    resume.add_argument('--run-id',required=True)
+    resume.add_argument('--jobs',type=int,default=6)
     args=parser.parse_args()
     if args.action=='submit': submit(args)
     elif args.action=='qualify': qualify_existing(args.run)
     elif args.action=='recover': recover_overlay(args.run,args.run_id)
+    elif args.action=='resume': resume_overlay(args.run,args.run_id,args.jobs)
     else: run_build(args.run)

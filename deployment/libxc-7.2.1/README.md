@@ -98,6 +98,18 @@ both SIF and exported-native checks, preserves earlier failures, and records the
 new recipe hashes and qualification job. NVHPC configuration is generated in
 private scratch and selected with `NVLOCALRC`, so no writable home is required.
 
+## Incremental CUDA compilation
+
+If a CUDA build reaches its time limit after CPU tests passed, run
+`build.py resume <original-run> --run-id <new-id> --jobs 6` in a new Slurm allocation
+on the same partition and CPU model. The original job must have stopped. This copies
+its overlay and receipts, validates the cached source/compiler/configuration, retains
+the CPU installation and existing CUDA object files, then completes CUDA compilation,
+upstream tests and all three qualification routes. It refuses an already qualified run.
+For six compiler processes, the current 8V100V0 allocation uses two GPUs, 12 CPU cores
+and approximately 92 GiB of memory. GPUs supply the allocation and subsequent tests;
+the compilation itself runs on CPUs. Do not change a recipe used by a running job.
+
 ## Administrator delivery
 
 If the build and upstream CTest completed but later qualification failed, run
