@@ -1,49 +1,55 @@
-# ABACUS beta15 + 公共 Libxc 7.2.1 交付报告
+# ABACUS beta15 + 公共 Libxc 7.2.1：四分区交付
 
-核实时间：北京时间 2026-12-15 22:44。
+核实时间：北京时间 2026-12-15 23:45。
 
-已可安装：4V100、8V100V0、DSPRHBM。16V100 构建 3671640 仍因 Priority 排队，依赖它的 GPU XC 作业 3672234 等待；本包不含该分区。A100 未验收，不在本次包内。
+4V100、8V100V0、DSPRHBM、16V100 均已通过构建、科学验收、原生导出和管理员私有安装验收，可以由管理员安装。公共 /opt 未写入，未使用 saiuser01。A100 未验收，不在本次交付范围。
 
-| 分区 | 构建作业 | 真实 GPU XC | 管理员私有原生演练 |
+| 分区 | 构建作业 | 真实 GPU XC | 私有原生演练 |
 | --- | --- | --- | --- |
-| 4V100 | 3671637，通过 | 3672214，通过 | 3672607，双节点 5/5 |
-| 8V100V0 | 3671629，通过 | 3672220，通过 | 3672608，双节点 5/5 |
-| DSPRHBM | 3671631，通过 | CPU 分区，不适用 | 3672609，双节点 3/3 |
+| 4V100 | 3671637 | 3672214，通过 | 3672607，双节点 5/5，复用并重核原证据 |
+| 8V100V0 | 3671629 | 3672220，通过 | 3672608，双节点 5/5，复用并重核原证据 |
+| DSPRHBM | 3671631 | CPU 分区，不适用 | 3672609，双节点 3/3，复用并重核原证据 |
+| 16V100 | 3671640 | 3672234，通过 | 3673712，16v100n05/06，双节点 5/5，本次新增 |
 
-固定源码：v3.11.0-beta15，e592db8e9651bd2eb69a571c3cc9728418f03267。配方指纹：0c1edb01046cc5ff9c87644db50f7f742b315d2dc2dd06dee64e34b34c113b60。各分区在计算节点按 native CPU 优化构建；GPU 二进制为 SM70。沿用已公开安装的 Libxc 7.2.1，未改变其布局。
+源码固定为 v3.11.0-beta15，e592db8e9651bd2eb69a571c3cc9728418f03267；配方指纹为 0c1edb01046cc5ff9c87644db50f7f742b315d2dc2dd06dee64e34b34c113b60。各分区在计算节点按 native CPU 优化构建，V100 使用 SM70。沿用公共 Libxc 7.2.1 旧布局，没有重新安装或修改它。
 
-各分区已通过原有 PW、HSE、DeePKS、MPI 多节点验收；V100 还通过 cuSOLVERMp/NCCL。SIF GPU XC 验收对 PBE、LDA、HSE 比较同一二进制的 device_xc cpu/gpu，并通过测试专用审计库确认实际 device 指针调用公共 Libxc。私有提取后又在物理节点以原生程序复验 PW、HSE、DeePKS，以及 GPU 分区的 cuSOLVERMp/NCCL 算例。原生能量相对参考的最大误差约 7.14e-8 eV，小于 1e-5 eV 验收限。原生模块加载/卸载、Libxc 路径和私有 LibTorch/NEP 动态库解析通过。
+16V100 多节点 3673606、cuSOLVERMp/NCCL 3673607、HSE 3673609、PW 恢复 3673642、DeePKS 恢复 3673643 均由现有验收器独立核实通过。构建、XC 及新验收使用主人指定的 rush-1o2gpu；已有构建和 XC 作业原地改 QOS，没有重提。
 
-安装器 13 项完整性测试通过。私有演练与公共安装使用同一安装器，模块仅替换私有应用前缀；公共 /opt 未写入，未使用 saiuser01。原生演练不是公共安装完成的证明。
+SIF 内对 PBE、LDA、HSE 比较同一程序的 device_xc cpu/gpu，并用测试专用审计库确认公共 Libxc 的实际设备指针调用。16V100 能量最大差为 1.6371e-11 eV，力 5.8e-9 eV/Å，应力 9.93e-8 kbar，均在原验收限内。原生演练覆盖 PW、HSE、DeePKS 和 GPU 分区的 cuSOLVERMp/NCCL；四分区已核实的原生能量最大误差为 7.13371e-8 eV，小于 1e-5 eV。module 加载/卸载、公共 Libxc 及私有 LibTorch/NEP 动态库解析均通过。原生演练不是再次进行 GPU XC 指针审计，也不是公共安装完成的证明。
+
+完整包使用同一安装器重新私有提取四分区并检查文件。旧三分区没有重复提交计算作业：冻结 admin-three-r1 的原生结果由其原始验收器重新读取，并逐项确认镜像、科学证据、运行库清单、模块、原生参考及安装脚本不变后继承；清单明确记录 inherited_from。只对新增 16V100 提交 3673712。旧包保持冻结。14 项安装器与证据继承测试通过；原 8c68e7b4 的 CI 49567030136/49567030075 和新增验收代码 fe55707d 的 CI 49578507755/49578507485 均成功。
 
 ## 管理员安装
 
-完整包在 SAI：
-`/org/org-open-sai/proj-sai-hpc-software/tasks/abacus-beta15-libxc721-20261215/admin-three-r1`
+完整包：
+`/org/org-open-sai/proj-sai-hpc-software/tasks/abacus-beta15-libxc721-20261215/admin-four-r1`
 
-由拥有目标目录写权限的管理员执行；保留整个包及其 images/evidence，不要只复制 install.sh：
+保留整个目录，包括 images/、evidence/ 和各清单。由有目标目录写权限的管理员运行：
 
 ```bash
-cd /org/org-open-sai/proj-sai-hpc-software/tasks/abacus-beta15-libxc721-20261215/admin-three-r1
+cd /org/org-open-sai/proj-sai-hpc-software/tasks/abacus-beta15-libxc721-20261215/admin-four-r1
 sha256sum -c SHA256SUMS
 bash install.sh --check
 bash install.sh --install
 bash install.sh --verify
 ```
 
-安装位置：
-`/opt/apps/abacus/abacus-release-v3.11.0-beta15-ge592db8e9651-r0c1edb01046c/{4V100,8V100V0,DSPRHBM}`
+应用位置：
+`/opt/apps/abacus/abacus-release-v3.11.0-beta15-ge592db8e9651-r0c1edb01046c/{4V100,8V100V0,DSPRHBM,16V100}`
 
-模块：`/opt/modules/modulefiles/apps/abacus/3.11.0-beta15-auto`。在对应 Slurm 分配内 `module load abacus/3.11.0-beta15-auto`，用主机 mpirun 启动。16V100 尚无目录时模块会明确报缺失；不会错误回退到另一分区。安装器拒绝覆盖不同内容，不调整默认版本。
+模块：`/opt/modules/modulefiles/apps/abacus/3.11.0-beta15-auto`。
+在匹配的 Slurm 分配内执行 `module load abacus/3.11.0-beta15-auto`，用主机 mpirun 启动。如果前三分区已按原包安装且内容一致，本包会复用它们并补齐 16V100；不同内容会被拒绝覆盖，不调整默认版本。
 
-模块先加载 Libxc，再加载 cuda/12.9.1，原生 ldd 已核实 CUDA 12.9.1 优先于 Libxc 模块带入的 CUDA 12.4.1。
+模块先加载 Libxc，再加载 cuda/12.9.1，确保 CUDA 12.9.1 优先于 Libxc 带入的 CUDA 12.4.1。
 
-GPU XC 需 INPUT 中同时设置 `device gpu` 和 `device_xc gpu`；beta15 默认 device_xc 为 cpu。GPU XC 覆盖 LDA/GGA 势和 HSE 的半局域部分，不代表整个 HSE 精确交换在 GPU：ENABLE_LIBRI_GPU=OFF。meta-GGA、响应核及独立力/应力求值仍走 CPU。保留原有功能配置；未启用全部可选后端。OFR2 人工边界诊断不阻塞预装，未改上游泛函。
+## 使用范围和恢复记录
 
-## 可追溯证据与恢复
+GPU XC 必须同时设置 `device gpu` 和 `device_xc gpu`；beta15 默认 device_xc 为 cpu。覆盖 LDA/GGA 势和 HSE 半局域部分，不代表整个 HSE 精确交换在 GPU：ENABLE_LIBRI_GPU=OFF。meta-GGA、响应核及独立力/应力求值仍走 CPU。保留原有功能配置，没有启用全部可选后端。OFR2 人工边界诊断按主人决定不阻塞预装，未改上游泛函。
 
-本包 `release.json` 明列交付分区和 pending_partitions；`runtime-plan.json` 固定运行时文件；`evidence/` 固定科学验收、GPU XC 和清单；`private-install-acceptance.json` 记录独立重读的原生结果。原始作业、日志及失败保留在同项目 runtime-tests/ 和相邻 admin-three-r1-rehearsal/。
+16V100 首轮 PW 3673608、DeePKS 3673610 在系统参考程序预热的 MPI 启动阶段报 PRTE/srun 61440，尚未进入 ABACUS 计算；保留日志，临时排除这些分配涉及的部分节点后，恢复作业 3673642/3673643 在 n05/06 和 n58/60 通过，未改二进制。这不证明所有被排除节点都有硬件故障。
 
-4V/8V 早期多节点失败为 PRTE 启动错误，8V 显式排除 8v100v0n02 后在 n03/04 通过；未改二进制。私有演练首轮 3672583/3672584/3672585 在计算前因检查器误用 libnep.so 停止，实际依赖为正确加载的 libnep_cpu.so；修正检查器后上述新作业通过。两次提交在分配前被 SAI 内存/QOS 策略拒绝，已按单卡 QOS 修正并保留诊断。
+此前 4V/8V 的 PRTE 启动失败、8V 排除 n02 后的恢复，以及私有演练检查器误用 libnep.so 名称导致的计算前失败 3672583/84/85 均保留；正确库名是 libnep_cpu.so。原始日志位于项目 runtime-tests/、admin-three-r1-rehearsal/ 和 admin-four-r1-rehearsal/。
 
-云端复用配方：AI4SAI/sai-hpc-software 的 Stardust0831/abacus-beta15-libxc721 分支，deployment/abacus-3.11.0-beta15。未合入 main、未发布公共模块。
+release.json 的 pending_partitions 为空；runtime-plan.json 固定运行时文件；evidence/ 固定科学与 GPU XC 证据；private-install-acceptance.json 记录实际新增和继承的原生结果。release.json SHA-256：9259a1e7f03f3e3e44441a9560eaf315ee04801cc3678c390871bea850277b6c。
+
+云端复用配方：AI4SAI/sai-hpc-software，Stardust0831/abacus-beta15-libxc721 分支，deployment/abacus-3.11.0-beta15。未合入 main、未发布公共模块。

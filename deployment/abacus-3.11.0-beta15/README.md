@@ -38,8 +38,10 @@ Meta-GGA, response kernels and separate force/stress evaluations retain CPU
 paths. Libxc OFR2 boundary diagnostics do not block this preinstallation.
 
 
-Three partitions passed compilation, scientific qualification, native export and private installation rehearsal. 16V100 is still queued and excluded; A100 is unqualified.
+All four partitions passed compilation, scientific qualification, native export and private installation acceptance. A100 remains unqualified.
 
 [REPORT.en.md](REPORT.en.md)
 
 The complete package includes pinned images, evidence, release.json and runtime-plan.json. The source installer alone is insufficient. prepare-release.py accepts an explicit partition subset and accounts for pending partitions. prepare-native-reference.py, private-rehearsal.py and verify-rehearsal.py reproduce private native qualification without writing public /opt.
+
+To extend a package without rerunning unchanged partitions, use `private-rehearsal.py submit --partitions 16V100`, then `verify-rehearsal.py --inherit-package PATH_TO_FROZEN_THREE_PARTITION_PACKAGE`. The verifier rereads the original results and rejects changed images, scientific evidence, runtime inventories, modules, references or installers. Inherited results are explicitly marked.
