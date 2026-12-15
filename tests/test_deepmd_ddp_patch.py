@@ -1,5 +1,9 @@
 import ast
+import hashlib
+import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -10,6 +14,31 @@ from deepmd_ddp_patch import ANCHOR, PATCH, apply
 
 
 class CompressionPatchTests(unittest.TestCase):
+    def test_standalone_patches_the_installed_trainer_after_version_discovery(self):
+        control = Path(__file__).resolve().parents[1] / 'controller'
+        entry = (control / 'deepmd_standalone_entry.sh').read_text()
+        before, after = entry.split('--ignore-installed /workspace/deepmd-kit')
+        self.assertNotIn('deepmd_ddp_patch.py', before)
+        self.assertEqual(after.count('deepmd_ddp_patch.py'), 1)
+        command = after[after.index('/usr/bin/python3 /control/deepmd_ddp_patch.py'):
+                        after.index('> /runtime/ddp-source-patch.json')]
+        trainer = 'class Trainer:\n    def __init__(self):\n' + ANCHOR + '            self.wrapper = DDP(self.wrapper)\n'
+        with tempfile.TemporaryDirectory() as directory:
+            checkout = Path(directory) / 'checkout/deepmd/pt/train/training.py'
+            prefix = Path(directory) / 'candidate'
+            installed = prefix / 'lib/python3.13/site-packages/deepmd/pt/train/training.py'
+            for path in (checkout, installed):
+                path.parent.mkdir(parents=True)
+                path.write_text(trainer)
+            cmd = command.replace('/usr/bin/python3 /control/', '"$PYTHON" "$CONTROL"/')
+            receipt = json.loads(subprocess.check_output(['bash', '-eu', '-c', cmd], text=True,
+                                 env=dict(os.environ, PYTHON=sys.executable, CONTROL=str(control),
+                                          DEEPMD_PREFIX=str(prefix))))
+            self.assertEqual(checkout.read_text(), trainer)
+            self.assertTrue(receipt['changed'])
+            self.assertEqual(hashlib.sha256(installed.read_bytes()).hexdigest(), receipt['patched_sha256'])
+            self.assertIn('tables.requires_grad_(False)', installed.read_text())
+
     def test_working_upstream_ddp_does_not_dirty_a_tagged_release(self):
         source = ('class Trainer:\n    def __init__(self):\n' + ANCHOR
                   + '            self.wrapper = DDP(self.wrapper, find_unused_parameters=True)\n')

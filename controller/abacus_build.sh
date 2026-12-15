@@ -49,6 +49,7 @@ opts+=("-DCMAKE_C_FLAGS=-march=native -mtune=native"
 # Validate the renamed upstream HSE fixture before compiling dependencies or
 # ABACUS; both releases and current develop must carry the same reviewed case.
 abacus_hse_case=$(python3 /control/abacus_dependencies.py hse-case-source --source /workspace/source)
+python3 /control/abacus_dependencies.py stage-pw-cases
 source /control/abacus_dependencies.sh
 opts+=("${abacus_dependency_options[@]}")
 # ABACUS commit 1497232 omits the declarations used by its cuSOLVERMp CUDA
@@ -80,7 +81,7 @@ LD_LIBRARY_PATH="$abacus_probe_ld" "$INSTALL_PREFIX/bin/abacus" --info
 # targets run it as-is; CPU targets sed the device line to cpu before use.
 fixture="$INSTALL_PREFIX/share/sai/smoke-case"
 mkdir -p "$fixture/PP_ORB"
-cp -L /workspace/source/tests/11_PW_GPU/scf_cg/{INPUT,KPT,STRU} "$fixture/"
+cp /workspace/sai-pw-cases/cg/{INPUT,KPT,STRU} "$fixture/"
 sed -i 's#../../PP_ORB#./PP_ORB#g' "$fixture/INPUT"
 printf '\nkpar 2\nbndpar 1\n' >> "$fixture/INPUT"
 cp -L /workspace/source/tests/PP_ORB/{As_dojo.upf,Ga_dojo.upf} "$fixture/PP_ORB/"
@@ -124,7 +125,7 @@ for name, row in fixture['files'].items():
 PY
   cp -L /workspace/source/tests/PP_ORB/{Si_ONCV_PBE-1.0.upf,Si_gga_8au_100Ry_2s2p1d.orb} \
     "$fixtures/cusolvermp/PP_ORB/"
-  cp -L /workspace/source/tests/11_PW_GPU/scf_bpcg/{INPUT,KPT,STRU} "$fixtures/nccl/"
+  cp /workspace/sai-pw-cases/bpcg/{INPUT,KPT,STRU} "$fixtures/nccl/"
   cp -L /workspace/source/tests/PP_ORB/{As_dojo.upf,Ga_dojo.upf} "$fixtures/nccl/PP_ORB/"
   for gpu_case in cusolvermp nccl; do
     sed -i 's#../../PP_ORB#./PP_ORB#g' "$fixtures/$gpu_case/INPUT" "$fixtures/$gpu_case/STRU"
