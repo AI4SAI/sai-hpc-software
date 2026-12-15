@@ -12,6 +12,7 @@ import subprocess
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('build_run', type=Path)
+    parser.add_argument('--retry-after', type=int, help='retry only a confirmed failed/cancelled XC job')
     args = parser.parse_args()
     build = args.build_run.resolve()
     root = Path('/org/org-open-sai/proj-sai-hpc-software')
@@ -25,6 +26,16 @@ def main():
     if not previous.isdecimal():
         raise ValueError('invalid build job receipt')
     task = root / 'runtime-tests' / (build.name + '-xc')
+    if args.retry_after:
+        old = task
+        if (old / 'job.id').read_text().strip() != str(args.retry_after):
+            raise ValueError('retry does not name this build qualification')
+        rows = subprocess.check_output(['sacct', '-X', '-n', '-P', '-j', str(args.retry_after),
+                                        '-o', 'JobIDRaw,State,ExitCode'], text=True).splitlines()
+        state = next(row.split('|')[1].split()[0] for row in rows if row.startswith(str(args.retry_after) + '|'))
+        if state not in ('FAILED', 'CANCELLED', 'TIMEOUT', 'OUT_OF_MEMORY', 'NODE_FAIL'):
+            raise ValueError('previous qualification has not failed or been cancelled')
+        task = task.with_name(task.name + '-after-' + str(args.retry_after))
     task.mkdir(exist_ok=True)
     with (task / 'submit.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
