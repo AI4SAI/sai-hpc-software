@@ -67,6 +67,7 @@ class CP2KDependencyArchiveTests(unittest.TestCase):
             "tblite-0.8.0.tar.xz": b"verified tblite development fixture",
             "elpa-2026.02.002.tar.gz": b"verified ELPA toolchain fixture",
             "libxc-7.1.2.tar.bz2": b"verified LibXC toolchain fixture",
+            "libxc-7.2.1.tar.bz2": b"updated LibXC toolchain fixture",
             "libxs-cc9188a.tar.gz": b"verified LibXS toolchain fixture",
             "libxs-de26d29.tar.gz": b"updated LibXS toolchain fixture",
         }
@@ -75,6 +76,7 @@ class CP2KDependencyArchiveTests(unittest.TestCase):
                                ("TBLITE_DEVELOPMENT_SHA256", "tblite-0.8.0.tar.xz"),
                                ("ELPA_SHA256", "elpa-2026.02.002.tar.gz"),
                                ("LIBXC_SHA256", "libxc-7.1.2.tar.bz2"),
+                               ("LIBXC_DEVELOPMENT_SHA256", "libxc-7.2.1.tar.bz2"),
                                ("LIBXS_SHA256", "libxs-cc9188a.tar.gz"),
                                ("LIBXS_DEVELOPMENT_SHA256", "libxs-de26d29.tar.gz")):
             digest = patch.object(cp2k_spack, constant,
@@ -268,6 +270,8 @@ class CP2KLibxcSelectionTests(unittest.TestCase):
 
     def test_unknown_source_or_changed_checksum_cannot_silently_use_old_site(self):
         for version, checksum in (("7.2.0", cp2k_spack.LIBXC_SHA256),
+                                  ("7.2.1", cp2k_spack.LIBXC_SHA256),
+                                  ("7.1.2", cp2k_spack.LIBXC_DEVELOPMENT_SHA256),
                                   ("7.1.2", "0" * 64), ("", "")):
             with self.subTest(version=version, checksum=checksum):
                 result = self.run_helper(version, checksum)
@@ -279,11 +283,17 @@ class CP2KLibxcSelectionTests(unittest.TestCase):
     def test_development_rejects_damaged_archive_before_cmake(self):
         updates = self.root / "updates"
         updates.mkdir()
-        (updates / cp2k_spack.LIBXC_ARCHIVE).write_bytes(b"damaged archive")
-        result = self.run_helper("7.1.2", cp2k_spack.LIBXC_SHA256)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(self.marker.exists())
-        self.assertFalse((self.root / "work/environment.sh").exists())
+        for version, name, checksum in (
+                ("7.1.2", cp2k_spack.LIBXC_ARCHIVE, cp2k_spack.LIBXC_SHA256),
+                ("7.2.1", cp2k_spack.LIBXC_DEVELOPMENT_ARCHIVE, cp2k_spack.LIBXC_DEVELOPMENT_SHA256)):
+            with self.subTest(version=version):
+                (updates / name).write_bytes(b"damaged archive")
+                result = self.run_helper(version, checksum)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("unsupported or missing", result.stderr)
+                self.assertIn(name, result.stdout + result.stderr)
+                self.assertFalse(self.marker.exists())
+                self.assertFalse((self.root / "work/environment.sh").exists())
 
     def test_release_rejects_replaced_site_version(self):
         (self.site / "lib/cmake/Libxc/LibxcConfigVersion.cmake").write_text(

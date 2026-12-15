@@ -26,6 +26,29 @@ from source_cache import checksum
 
 
 class ParityTests(unittest.TestCase):
+    def test_pinned_gaas_cases_match_last_upstream_files(self):
+        # Git blobs at 57df2570, immediately before the GPU suite was removed.
+        inputs = {"cg": "ddcae1a01b8e5a887ef611fae20a9500ee7c69a2",
+                  "bpcg": "53cfde6f4361e6cca9ec40bf180d86471f72cf9f"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            deps.stage_pw_cases(root)
+            for solver, blob in inputs.items():
+                for name, expected in (("INPUT", blob),
+                                       ("KPT", "28006d5e2dfdac078ee22699361195c48ab75f83"),
+                                       ("STRU", "b03baadd25e1ee12756ad2f470fed693348e97d4")):
+                    content = (root / solver / name).read_bytes()
+                    git_blob = f"blob {len(content)}\0".encode() + content
+                    self.assertEqual(hashlib.sha1(git_blob).hexdigest(), expected)
+
+    def test_damaged_gaas_case_stops_before_staging(self):
+        lock = deps.load_lock()
+        lock["plane_wave_cases"]["files"]["bpcg"]["text"] += "bndpar 1\n"
+        with tempfile.TemporaryDirectory() as directory, patch.object(deps, "load_lock", return_value=lock):
+            with self.assertRaisesRegex(ValueError, "changed ABACUS plane-wave fixture: bpcg"):
+                deps.stage_pw_cases(Path(directory))
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
     def setUp(self):
         self.lock = deps.load_lock()
         self.prefix = Path("/opt/software/abacus/v1/4v100-avx512")

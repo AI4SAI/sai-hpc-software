@@ -13,6 +13,7 @@ checksum=$(sed -nE 's/^[[:space:]]*libxc_sha256="([0-9a-f]{64})"[[:space:]]*$/\1
 case "$version:$checksum" in
   7.0.0:e9ae69f8966d8de6b7585abd9fab588794ada1fab8f689337959a35abbf9527d) ;;
   7.1.2:3915fac94416e4c415534223ea492ad2663f928acf27e98662c861b094a6c306) ;;
+  7.2.1:fc85672f1bc617152075732e64590fc5120526d726a4aa9b6b8489a341783455) ;;
   *) echo "unsupported or missing CP2K LibXC version/checksum: $version" >&2; exit 1 ;;
 esac
 case "$accel:$gpu_arch" in
@@ -35,7 +36,7 @@ else
   # upstream toolchain's one-backend build, including Fortran and MAXORDER=3.
   # The archive arrives from the runner; compute nodes never fetch sources.
   archive="$updates/libxc-$version.tar.bz2"
-  printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check --status
+  printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check --quiet
   printf '%s  %s\n' "$checksum" "$archive" >> "$work/source-archives.sha256"
   mkdir -p "$work/source"
   tar --no-same-owner --strip-components=1 -xjf "$archive" -C "$work/source"

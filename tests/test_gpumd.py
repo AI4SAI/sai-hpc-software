@@ -86,6 +86,14 @@ class GpumdContractTests(unittest.TestCase):
                 self.assertEqual(Path(command[1]).name, 'cp2k_image_driver.py')
             self.assertIn('module load apptainer/1.4.4\n', script)
 
+    def test_md_conversion_follows_the_upstream_force_reader(self):
+        for source in ('if (strcmp(potential_name, "nep") == 0) {',
+                       'const auto model = read_nep_model_if_present(tokens[1], atom);'):
+            self.assertTrue(science.needs_modern_md_model(source), source)
+        for source in ('if (strcmp(potential_name, "nep4") == 0) {',
+                       'if (strcmp(potential_name, "nep_ilp") == 0) {', ''):
+            self.assertFalse(science.needs_modern_md_model(source), source)
+
     def test_candidate_md_conversion_preserves_legacy_fixture_and_trained_models(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

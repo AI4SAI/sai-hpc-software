@@ -1,5 +1,26 @@
 {
   "schema": 1,
+  "plane_wave_cases": {
+    "source_sha": "57df2570a443cfc68a00a1789f1b487c6c7d83c8",
+    "files": {
+      "cg": {
+        "sha256": "625c4ceb7269e33a44d56cf1170d6033840063052aab2850c77b0dc6a9ee23c5",
+        "text": "INPUT_PARAMETERS \n#Parameters\t(General)\nsuffix            autotest\npseudo_dir        ../../PP_ORB\n\ngamma_only        0\ncalculation       scf\nsymmetry          1\nrelax_nmax        1\nout_level         ie\nsmearing_method   gaussian\nsmearing_sigma    0.02\n\n#Parameters (3.PW)\necutwfc           40\nscf_thr           1e-7\nscf_nmax          100\n\n#Parameters (LCAO)\nbasis_type        pw\nks_solver         cg\ndevice            gpu\nchg_extrap        second-order\npw_diag_thr       0.00001\n\ncal_force         1\n#test_force         1\ncal_stress        1\n#test_stress        1\n\nmixing_type       broyden\nmixing_beta       0.4\nmixing_gg0        1.5\n"
+      },
+      "bpcg": {
+        "sha256": "7bf44e72f3aff0c646e42b2d8392c89c576238db43da9d9f19981ad4dbc36424",
+        "text": "INPUT_PARAMETERS \n#Parameters\t(General)\nsuffix            autotest\npseudo_dir        ../../PP_ORB\n\ngamma_only        0\ncalculation       scf\nsymmetry          1\nrelax_nmax        1\nout_level         ie\nsmearing_method   gaussian\nsmearing_sigma    0.02\n\n#Parameters (3.PW)\necutwfc           40\nscf_thr           1e-7\nscf_nmax          100\nbndpar            2\n\n#Parameters (LCAO)\nbasis_type        pw\nks_solver         bpcg\ndevice            gpu\nchg_extrap        second-order\npw_diag_thr       0.00001\n\ncal_force         1\n#test_force         1\ncal_stress        1\n#test_stress        1\n\nmixing_type       broyden\nmixing_beta       0.4\nmixing_gg0        1.5\n\npw_seed            1\ndiago_smooth_ethr  1\nuse_k_continuity   1\n"
+      },
+      "KPT": {
+        "sha256": "f8ee7838f629845394566cd82436c8469e81e74e56e086dbe05b16e9f9119f6a",
+        "text": "K_POINTS\n0\nGamma\n2 2 2  0 0 0\n"
+      },
+      "STRU": {
+        "sha256": "33605c73619aa164414c62deeb7c03238f01ccc542549e49fc17baa7fa473369",
+        "text": "ATOMIC_SPECIES\nAs 1   As_dojo.upf upf201\nGa 1   Ga_dojo.upf upf201\n\nLATTICE_CONSTANT\n1  // add lattice constant, 10.58 ang\n\nLATTICE_VECTORS\n5.33 5.33  0.0\n0.0  5.33 5.33\n5.33  0.0  5.33\nATOMIC_POSITIONS\nDirect //Cartesian or Direct coordinate.\n\nAs\n0\n1\n0.300000          0.3300000          0.27000000     0 0 0\n\nGa              //Element Label\n0\n1              //number of atom\n0.00000          0.00000          0.000000     0 0 0\n"
+      }
+    }
+  },
   "observed_on": "2026-09-11",
   "site_archive_root": "/opt/apps/abacus/abacus-develop-3.9.0.26_nvhpc263gnu/toolchain/build",
   "baseline_modules": ["abacus/v3.9.0.26-sm70-auto", "abacus/develop-git-079fd0c-260724-sm70-auto"],

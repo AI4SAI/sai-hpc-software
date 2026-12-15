@@ -272,6 +272,13 @@ def gnep_training_fixture(source):
     raise ValueError("missing upstream GNEP training fixture; expected " + " or ".join(paths))
 
 
+def needs_modern_md_model(force_source):
+    # Upstream extracted the NEP dispatch from the old strcmp chain.
+    return bool(re.search(r'\bstrcmp\s*\(\s*potential_name\s*,\s*"nep"\s*\)', force_source)
+                or re.search(r'\bread_nep_model_if_present\s*\(\s*tokens\s*\[\s*1\s*\]\s*,\s*atom\s*\)',
+                             force_source))
+
+
 def prepare(source, destination):
     """Keep parity fixtures stable; train/JIT/GNEP use the resolved source.
 
@@ -312,8 +319,7 @@ def prepare(source, destination):
     # The MD reader now also requires the new format. Preserve the legacy
     # potential for the site baseline and convert only the candidate input.
     # Detect the actual dispatch interface, not the advertised version string.
-    if re.search(r'strcmp\(potential_name,\s*"nep"\)',
-                 (source / 'src/force/force.cu').read_text()):
+    if needs_modern_md_model((source / 'src/force/force.cu').read_text()):
         subprocess.run([sys.executable, str(source / 'potentials/nep/nep_model_converter.py'),
                         str(static / 'nep.txt'), str(static / 'nep-modern.txt')], check=True)
     training = destination / "training"

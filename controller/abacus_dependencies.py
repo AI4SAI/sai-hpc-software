@@ -2,6 +2,7 @@
 """Content-pinned site dependencies; extraction is only allowed in the overlay."""
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -41,6 +42,22 @@ def json_backend(cmake):
     if len(options) != 1:
         raise ValueError('expected exactly one declared ABACUS JSON option')
     return {'ENABLE_JSON': 'nlohmann', 'ENABLE_RAPIDJSON': 'rapidjson'}[options[0]]
+
+
+def stage_pw_cases(destination):
+    """Keep the same GaAs cases after upstream removed tests/11_PW_GPU."""
+    files = load_lock()["plane_wave_cases"]["files"]
+    if set(files) != {"cg", "bpcg", "KPT", "STRU"}:
+        raise ValueError("incomplete ABACUS plane-wave fixtures")
+    for name, row in files.items():
+        if hashlib.sha256(row["text"].encode()).hexdigest() != row["sha256"]:
+            raise ValueError("changed ABACUS plane-wave fixture: " + name)
+    for solver in ("cg", "bpcg"):
+        case = destination / solver
+        case.mkdir(parents=True)
+        for name in ("INPUT", "KPT", "STRU"):
+            key = solver if name == "INPUT" else name
+            (case / name).write_bytes(files[key]["text"].encode())
 
 
 def hse_case_source(source):
@@ -236,7 +253,8 @@ def unpack(source, destination, lock):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=("unpack", "json-backend", "hse-case-source", "runtime-roots", "repair-dftd4-cmake"))
+    parser.add_argument("operation", choices=("unpack", "json-backend", "hse-case-source", "stage-pw-cases",
+                                              "runtime-roots", "repair-dftd4-cmake"))
     parser.add_argument("--cmake", default="/workspace/source/CMakeLists.txt")
     parser.add_argument("--source", default="/input/abacus-dependencies")
     parser.add_argument("--destination", default="/workspace/dependencies")
@@ -250,6 +268,8 @@ def main():
         print(json_backend(Path(args.cmake).read_text()))
     elif args.operation == 'hse-case-source':
         print(hse_case_source(args.source))
+    elif args.operation == 'stage-pw-cases':
+        stage_pw_cases(Path("/workspace/sai-pw-cases"))
     elif args.operation == 'runtime-roots':
         for source, destination in runtime_binds():
             if source != '/opt/apps/conda_env/deepmd-kit-3.1.2' or destination != source:
