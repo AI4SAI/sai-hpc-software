@@ -8,6 +8,17 @@ export LEAN_NUM_THREADS=4
 unset LEAN_PATH LEAN_SRC_PATH ELAN_TOOLCHAIN LD_PRELOAD LD_LIBRARY_PATH
 export XDG_CACHE_HOME="$work/cache" TMPDIR="$work/tmp"
 mkdir -p "$XDG_CACHE_HOME" "$TMPDIR"
+python3 - "$prefix" <<'PY_PERMISSIONS'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+for path in [root, *root.rglob('*')]:
+    if path.is_symlink():
+        continue
+    mode = path.stat().st_mode
+    required = 0o555 if path.is_dir() or mode & 0o111 else 0o444
+    if mode & required != required or mode & 0o022:
+        raise RuntimeError('Installation permissions prevent safe sharing: ' + str(path))
+PY_PERMISSIONS
 lean --version | tee "$work/version.txt"
 grep -F '4.36.0' "$work/version.txt"
 lake --version > "$work/lake-version.txt"

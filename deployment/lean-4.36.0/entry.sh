@@ -17,6 +17,7 @@ install)
   install -m 755 /recipe/new-project.py "$prefix/bin/lean-mathlib-new"
   mkdir -p "$prefix/share/sai"
   cp /input/fixed/provenance.json "$prefix/share/sai/inputs.json"
+  chmod -R a+rX,go-w "$prefix"
   lscpu -J > /results/cpu.json
   bash /recipe/verify.sh "$prefix" /workspace/build-test
   cp -a /workspace/build-test /results/build-test

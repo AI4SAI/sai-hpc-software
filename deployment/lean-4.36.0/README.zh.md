@@ -40,3 +40,7 @@ lake env lean -j4 Proofs.lean
 ```
 
 Lean 线程和 Lake 并发不能超出分配的 CPU。测试覆盖正确/错误证明、求值、原生可执行程序及 Mathlib 的 ring/linarith/norm_num，不测量扩展性或 HBM 性能，也不代表从源码重新检查整个 Mathlib。
+
+## 共享权限
+
+安装目录必须允许所有用户读取/遍历，且不允许组和其他用户写入；SIF、原生和安装脚本各环节均检查。原始私有权限验收完成后，可运行 `python3 -B deployment/lean-4.36.0/finalize-permissions.py submit --source SOURCE_RUN --run-id NEW_RUN` 单独完成权限封装；仅在原 Slurm 作业成功结束后提交，不修改原冻结配方。保留并校验原镜像和内容，仅改变访问权限，随后重跑只读 SIF、原生及管理员私有验收。最终记录明确保留原始 overlay 验收证据。

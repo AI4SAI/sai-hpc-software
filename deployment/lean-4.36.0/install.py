@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 sys.dont_write_bytecode = True
-from inventory import inventory
+from inventory import inventory, check_permissions
 
 PACKAGE = Path(__file__).resolve().parent
 PREFIX = Path('/opt/apps/lean/4.36.0/DSPRHBM')
@@ -65,6 +65,7 @@ def check(release, rows, root, *, installed=False):
         require(digest(image) == release['image_sha256'], 'SIF checksum changed')
     if installed or target.exists():
         require(target.is_dir() and inventory(target) == rows, 'installed files differ')
+        check_permissions(target)
     if installed or module.exists():
         require(module.is_file() and module.read_bytes() == (PACKAGE / MODULE.name).read_bytes(),
                 'existing module differs; refusing replacement')
@@ -91,6 +92,7 @@ def install(release, rows, root):
                 '-offset', str(offsets[0]), '-d', str(stage), str(image), str(PREFIX).lstrip('/')], check=True)
             payload = stage / PREFIX.relative_to('/')
             require(inventory(payload) == rows, 'extracted files differ')
+            check_permissions(payload)
             require(not target.exists() and not target.is_symlink(), 'destination appeared')
             payload.rename(target)
             shutil.rmtree(stage)

@@ -40,3 +40,7 @@ lake env lean -j4 Proofs.lean
 ```
 
 Keep Lean threads and Lake concurrency within the allocated CPUs. Tests cover correct/incorrect proofs, evaluation, a native executable, and Mathlib ring/linarith/norm_num. They do not measure scaling or HBM performance, or recheck the whole Mathlib library from source.
+
+## Shared permissions
+
+The installation must be readable/traversable by all users, with no group/other writes. This is checked in SIF, native and installer routes. To finalize the original private-permission qualification without modifying its frozen recipe, use `python3 -B deployment/lean-4.36.0/finalize-permissions.py submit --source SOURCE_RUN --run-id NEW_RUN` only after its Slurm job completes successfully. This preserves and checks the source image and payload, changes access modes only, then repeats read-only SIF, native and private administrator acceptance. The final record explicitly retains the original overlay qualification.

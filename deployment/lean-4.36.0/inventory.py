@@ -25,5 +25,17 @@ def inventory(prefix):
     return rows
 
 
+def check_permissions(prefix):
+    """Require shared readability/traversal, without granting write access."""
+    prefix = Path(prefix)
+    for path in [prefix, *prefix.rglob('*')]:
+        if path.is_symlink():
+            continue
+        mode = path.stat().st_mode
+        required = 0o555 if path.is_dir() or mode & 0o111 else 0o444
+        if mode & required != required or mode & 0o022:
+            raise ValueError('not safely shareable: ' + str(path))
+
+
 if __name__ == '__main__':
     Path(sys.argv[2]).write_text(json.dumps(inventory(sys.argv[1]), indent=2)+'\n')
