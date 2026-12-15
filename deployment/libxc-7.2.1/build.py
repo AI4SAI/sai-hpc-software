@@ -54,6 +54,10 @@ def source_inputs(source, test_env):
 
 def submit(args):
     partition = args.partition
+    gpu = partition != 'DSPRHBM'
+    jobs = args.jobs if args.jobs is not None else (1 if gpu else 3)
+    if not 1 <= jobs <= (3 * args.gpus if gpu else 3):
+        raise ValueError('compiler count exceeds the bounded memory budget')
     run = PROJECT/'runs'/safe_name(args.run_id+'-'+partition)
     source = args.input.resolve(strict=True)
     test_env = args.test_env.resolve(strict=True)
@@ -62,14 +66,14 @@ def submit(args):
     request = {'partition':partition, 'prefix':LOCK['prefix']+'/'+partition,
                'lock':LOCK, 'recipe':str(REPO), 'recipe_files':files,
                'recipe_sha256':hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest(),
-               'input':str(source), 'test_env':str(test_env), 'test_environment':freeze}
+               'input':str(source), 'test_env':str(test_env), 'test_environment':freeze,
+               'build_jobs':jobs}
     run.mkdir(mode=0o700)
     for name in ['input','results','runtime','apptainer-cache']:
         (run/name).mkdir()
     private_scratch(run/'runtime')
     private_scratch(run/'apptainer-cache')
     write(run/'input/request.json', request)
-    gpu = partition != 'DSPRHBM'
     qos = 'flood-1o2gpu' if gpu else 'rush-cpu'
     lines = ['#!/usr/bin/env bash', '#SBATCH --job-name=libxc721-sif-'+partition,
              '#SBATCH --account=proj-sai-hpc-software', '#SBATCH --partition='+partition,
@@ -77,9 +81,11 @@ def submit(args):
              '#SBATCH --time='+('240' if gpu else '180'), '#SBATCH --export=NIL',
              '#SBATCH --output='+str(run/'results/slurm-%j.log'),
              '#SBATCH --chdir='+str(run)]
-    lines += ['#SBATCH --gpus-per-node=1'] if gpu else ['#SBATCH --cpus-per-task=8','#SBATCH --mem=16G']
+    lines += ['#SBATCH --gpus-per-node='+str(args.gpus)] if gpu else ['#SBATCH --cpus-per-task=8','#SBATCH --mem=16G']
+    if args.exclude:
+        lines += ['#SBATCH --exclude='+safe_name(args.exclude)]
     lines += ['set -euo pipefail', 'export PATH=/usr/bin:/bin SLURM_EXPORT_ENV=ALL',
-              shlex.join(['srun','--ntasks=1','--cpu-bind=cores','/usr/bin/python3',
+              shlex.join(['srun','--ntasks=1','--cpus-per-task='+str(6*args.gpus if gpu else 8),'--cpu-bind=cores','/usr/bin/python3',
                           str(PACKAGE/'build.py'),'run',str(run)])]
     (run/'job.sbatch').write_text('\n'.join(lines)+'\n')
     job = subprocess.check_output(['sbatch','--parsable',str(run/'job.sbatch')],text=True).strip().split(';')[0]
@@ -303,6 +309,9 @@ if __name__=='__main__':
     submit_parser.add_argument('--partition',choices=LOCK['partitions'],required=True)
     submit_parser.add_argument('--input',type=Path,required=True)
     submit_parser.add_argument('--test-env',type=Path,required=True)
+    submit_parser.add_argument('--gpus',type=int,choices=(1,2),default=1)
+    submit_parser.add_argument('--jobs',type=int)
+    submit_parser.add_argument('--exclude',help='exclude a known unhealthy node')
     sub.add_parser('run').add_argument('run',type=Path)
     sub.add_parser('qualify',help='retest an already built SIF inside a matching Slurm allocation').add_argument('run',type=Path)
     recovery=sub.add_parser('recover',help='qualify and pack a completed build in a private copy of its overlay')

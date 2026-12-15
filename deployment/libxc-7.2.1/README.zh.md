@@ -122,3 +122,5 @@ CUDA 消费者须显式选择 `XC_FLAGS_ON_HOST` 或 `XC_FLAGS_ON_DEVICE`，使�
 
 管理员安装后，在计算节点以公共路径重新执行 `verify.sh` 并检查 module 加载/卸载，随后再宣布可用。
 公共安装是独立步骤，本配方不会登录 saiuser01。
+
+需要增加编译资源时，向 `build.py submit` 传入 `--gpus 2 --jobs 6`，创建全新 GPU 构建。SAI 两卡分配对应 12 核 CPU 和 92 GiB，编译并行数受内存预算限制。可用 `--exclude <node>` 排除已知异常节点。若文件系统损坏，保留诊断证据，从固定校验和的源码压缩包开始新作业，不复用损坏缓存。

@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 PACKAGE=Path(__file__).resolve().parents[1]/'deployment/libxc-7.2.1'
@@ -27,6 +28,26 @@ resume_cache=load('libxc_resume_cache','resume_cache.py')
 
 
 class LibxcSifTests(unittest.TestCase):
+    def test_two_gpu_build_requests_matching_cpu_and_compiler_resources(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            (root/'runs').mkdir()
+            args=SimpleNamespace(partition='8V100V0',run_id='parallel',input=root,
+                                 test_env=root,gpus=2,jobs=6,exclude='8v100v0n12')
+            with patch.object(build,'PROJECT',root), patch.object(build,'source_inputs',return_value=''), \
+                 patch.object(build,'recipe_files',return_value={}), patch.object(build,'private_scratch'), \
+                 patch.object(build.subprocess,'check_output',return_value='123\n'):
+                build.submit(args)
+            run=root/'runs/parallel-8V100V0'
+            script=(run/'job.sbatch').read_text()
+            self.assertIn('#SBATCH --gpus-per-node=2',script)
+            self.assertNotIn('#SBATCH --cpus-per-task=',script)
+            self.assertIn('--cpus-per-task=12',script)
+            self.assertEqual(json.loads((run/'input/request.json').read_text())['build_jobs'],6)
+            args.jobs=7
+            with self.assertRaisesRegex(ValueError,'memory budget'):
+                build.submit(args)
+
     def test_incremental_resume_requires_passed_cpu_but_not_unfinished_cuda_tests(self):
         with tempfile.TemporaryDirectory() as temp:
             run=Path(temp)

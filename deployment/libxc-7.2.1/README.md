@@ -154,3 +154,5 @@ without this initialization should use the CPU module.
 After administrator installation, rerun `verify.sh` on allocated nodes against
 the public prefix and check module load/unload before announcing availability.
 Public installation is a separate step; this recipe never logs in as saiuser01.
+
+For a fresh GPU build with additional compiler resources, pass `--gpus 2 --jobs 6` to `build.py submit`. SAI assigns 12 CPU cores and 92 GiB for this two-GPU allocation; the compiler limit remains bounded to control memory use. Use `--exclude <node>` for a known unhealthy node. Do not resume a filesystem with corruption: preserve its evidence and submit a fresh run from the pinned archive.
