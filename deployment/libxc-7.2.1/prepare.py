@@ -38,7 +38,8 @@ if len({e['partition'] for e in entries})!=len(entries):
 args.output.mkdir(parents=True,exist_ok=False)
 for name in ['export.py','inventory.py','README.md','README.zh.md','lock.json',
              'STATUS.md','STATUS.zh.md','verify.sh','check_grid.py','CMakeLists.txt',
-             'consumer.c','consumer.f90','consumer_gpu.f90']:
+             'consumer.c','consumer.f90','consumer_gpu.c','consumer_gpu.f90',
+             'diagnose_ofr2.py','diagnose_interfaces.sh']:
     shutil.copy2(PACKAGE/name,args.output/name)
 write(args.output/'release.json',{'version':'7.2.1','status':'accepted','entries':entries,
       'installation':'manual administrator export; public /opt not installed by qualification'})

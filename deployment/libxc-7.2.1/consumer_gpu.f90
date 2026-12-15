@@ -23,7 +23,7 @@ program gpu_consumer
   type(xc_f03_func_t) :: f
   type(c_ptr) :: p_rho, p_exc
   real(c_double), target :: rho(3), exc(3)
-  real(c_double), pointer :: d_rho(:), d_exc(:)
+  real(c_double), pointer, contiguous :: d_rho(:), d_exc(:)
   real(c_double) :: ref
   integer(c_int) :: rc
   integer :: i, ierr
@@ -38,7 +38,7 @@ program gpu_consumer
   call c_f_pointer(p_exc, d_exc, [3])
   call xc_f03_func_init_flags(f, XC_LDA_X, XC_UNPOLARIZED, XC_FLAGS_ON_DEVICE, ierr)
   if (ierr /= 0) stop 4
-  call xc_f03_lda_exc(f, 3_c_size_t, d_rho(1), d_exc(1))
+  call xc_f03_lda_exc(f, 3_c_size_t, d_rho, d_exc)
   rc=cudaMemcpy(c_loc(exc), p_exc, c_sizeof(exc), 2_c_int)
   if (rc /= 0) stop 5
   do i=1,3

@@ -20,7 +20,10 @@ for backend in cpu cuda; do
   [[ -d "$installed" ]] || { [[ "$backend" == cuda && "${prefix##*/}" == DSPRHBM ]] && continue; exit 1; }
   export PYTHONPATH="$installed/share/sai"
   export LD_LIBRARY_PATH="$installed/lib:/opt/devtools/gcc/13.3.0/lib64:/opt/devtools/nvidia/cuda-12.4.1/lib64:/.singularity.d/libs"
+  cuda_consumer=OFF
+  if [[ "$backend" == cuda ]]; then cuda_consumer=ON; fi
   cmake -S "$recipe" -B "$scratch/$backend" -DLibxc_DIR="$installed/lib/cmake/Libxc" \
+    -DSAI_TEST_CUDA="$cuda_consumer" \
     -DCMAKE_C_COMPILER=/opt/devtools/gcc/13.3.0/bin/gcc -DCMAKE_CXX_COMPILER=/opt/devtools/gcc/13.3.0/bin/g++ \
     -DCMAKE_Fortran_COMPILER=/opt/devtools/gcc/13.3.0/bin/gfortran > "$out/$backend-cmake.log" 2>&1
   cmake --build "$scratch/$backend" --parallel 2 >> "$out/$backend-cmake.log" 2>&1
@@ -34,7 +37,6 @@ for backend in cpu cuda; do
   "$nvf" "$recipe/consumer.f90" -I"$wrapper/include" -L"$wrapper/lib" -L"$installed/lib" -lxcf03 -lxc -o "$scratch/$backend-nvfortran"
   LD_LIBRARY_PATH="$wrapper/lib:$LD_LIBRARY_PATH" "$scratch/$backend-nvfortran" > "$out/$backend-nvfortran.log"
   if [[ "$backend" == cuda ]]; then
-    "$python" "$recipe/check_grid.py" device "$out/device-grid.npz" --reference "$out/cpu-grid.npz" > "$out/device-grid.log" 2>&1
     cuobjdump --list-elf "$installed/lib/libxc.so" > "$out/cuda-images.txt"
     grep -q sm_70 "$out/cuda-images.txt"
     grep -q sm_80 "$out/cuda-images.txt"
@@ -44,6 +46,8 @@ for backend in cpu cuda; do
     "$nvf" "$recipe/consumer_gpu.f90" -I"$wrapper/include" -L"$wrapper/lib" -L"$installed/lib" -lxcf03 -lxc \
       -L/opt/devtools/nvidia/cuda-12.4.1/lib64 -lcudart -o "$scratch/nvfortran-gpu"
     LD_LIBRARY_PATH="$wrapper/lib:$LD_LIBRARY_PATH" "$scratch/nvfortran-gpu" > "$out/nvfortran-gpu.log"
+    # Preserve interface evidence even when the strict scientific comparison fails.
+    "$python" "$recipe/check_grid.py" device "$out/device-grid.npz" --reference "$out/cpu-grid.npz" > "$out/device-grid.log" 2>&1
   fi
   ldd "$installed/lib/libxc.so" > "$out/$backend-ldd.txt"
   if grep -q 'not found' "$out/$backend-ldd.txt"; then exit 1; fi

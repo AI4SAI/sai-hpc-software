@@ -1,7 +1,49 @@
-# Qualification status — 2026-12-15 03:13 UTC
+# Qualification status — 2026-12-15 03:36 UTC
 
 A CPU pilot manifest has been prepared; the full GPU release remains blocked.
 No public installation has been performed.
+
+## New evidence
+
+- Native-reference interface jobs **3651940 (4V100)** and **3651941 (8A100M40)** completed
+  successfully. CPU CMake consumers passed 3/3 and CUDA CMake consumers passed 5/5.
+  CUDA C/C++ allocated real device pointers and checked analytic LDA energy through fourth
+  derivatives. GNU and NVHPC Fortran CPU/host and real GPU LDA calls passed. Both SM70 and
+  SM80 device images were present. These native results do not qualify the SIF/export route.
+- Fixed the diagnostic's mixed GNU/NVHPC module working directories and GNU Fortran pointer
+  array argument error. Failed jobs 3651921, 3651923, 3651934 and 3651933 are retained.
+  The SIF recipe now includes C/C++ device tests and passes whole contiguous arrays to the
+  Fortran GPU interface. The strict numerical comparison still prevents a PASS receipt.
+- Upstream `eval_reference.py`, evaluated at 50/100/200 digits, gives the same unpolarized
+  OFR2 `v2sigma2` value `-1.2259709852791039e10` at density `1e-8`, zero sigma and zero lapl.
+  CPU returns `-6.7136992701054555e13` and GPU returns `1.5385560827325e14`. The CPU reference
+  therefore also loses high-derivative accuracy at this boundary point. The error grows
+  approximately as density to the minus fourth power, supporting a cancellation hypothesis;
+  complete root-cause analysis and a stabilized implementation remain outstanding.
+- The oracle uses the same pinned source and was checked in real V100/A100 jobs with the
+  actual library parameters available. `diagnose_ofr2.py` is diagnostic only and does not
+  change tolerances or release status. Evidence is under the native task root at
+  `results/{4V100,8A100M40}/interfaces-{3651940,3651941}/ofr2-reference.json`.
+- The CPU pilot demonstrates packaging and interfaces, not accuracy of these OFR2 boundary
+  derivatives. It remains a pilot, not the final general-purpose deployment. No ABACUS/CP2K
+  end-to-end qualification has been performed.
+- SIF job 3651069 and native 8V100V0 build 3649738 remain running, with dependent acceptance
+  3650213 pending. No build was duplicated. The next continuation in the same chat is set
+  for 04:15 UTC / 12:15 Beijing time.
+
+## Native optimization check
+
+Recorded on actual compute nodes with `gcc -march=native -Q --help=target`.
+Enabled instruction sets do not establish a measured performance improvement.
+
+| Partition | GCC native architecture | AVX2 | AVX512F | Full SIF route |
+| --- | --- | --- | --- | --- |
+| DSPRHBM | sapphirerapids | on | on | CPU workflow passed; accuracy limits above |
+| 16V100 | znver3 | on | off | incomplete |
+| 4V100 | znver4 | on | on | building |
+| 8V100V0 | skylake-avx512 | on | on | incomplete |
+| 8A100M40 | znver3 | on | off | incomplete |
+| 8A100M80 | untested | untested | untested | incomplete |
 
 ## SIF workflow
 
