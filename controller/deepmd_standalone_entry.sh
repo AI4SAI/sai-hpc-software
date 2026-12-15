@@ -41,7 +41,6 @@ print(restore_release_tag('/workspace/deepmd-kit', dict(sha=identity['source_sha
       track=identity['track'], ref=identity['source_ref'])))
 PY
     source /control/md_environment.sh "$target"
-    /usr/bin/python3 /control/deepmd_ddp_patch.py /workspace/deepmd-kit > /runtime/ddp-source-patch.json
     export LD_LIBRARY_PATH="$("$MD_SYSTEM_DEEPMD/bin/python" /control/md_driver_paths.py)"
     site=$MD_SYSTEM_DEEPMD/lib/python3.13/site-packages
     export LD_LIBRARY_PATH="$site/tensorflow:$site/torch/lib:$MD_SYSTEM_DEEPMD/lib:$LD_LIBRARY_PATH"
@@ -60,6 +59,9 @@ PY
     export CMAKE_ARGS="-DCMAKE_CUDA_ARCHITECTURES=70 -DCMAKE_INSTALL_RPATH=\$ORIGIN -DENABLE_JAX=ON"
     "$DEEPMD_PREFIX/bin/python" -m pip install --no-index --no-deps --no-build-isolation \
       --ignore-installed /workspace/deepmd-kit
+    # Keep the tagged checkout clean while setuptools-scm derives the wheel version.
+    /usr/bin/python3 /control/deepmd_ddp_patch.py \
+      "$DEEPMD_PREFIX/lib/python3.13/site-packages" > /runtime/ddp-source-patch.json
     /usr/bin/python3 /control/deepmd_compat_patch.py \
       "$DEEPMD_PREFIX/lib/python3.13/site-packages" > /runtime/compat-source-patch.json
     cmake -S /workspace/deepmd-kit/source -B /workspace/deepmd-cpp \
