@@ -194,8 +194,7 @@ def verify_records(root, expected, *, subset=False):
 def load_release():
     release = json.loads((PACKAGE / 'release.json').read_text())
     require(release['schema'] == 1 and release['version'] == VERSION, 'wrong release')
-    require({d['partition'] for d in release['deliveries']} == set(PARTITIONS)
-            and len(release['deliveries']) == 4, 'expected four partitions')
+    validate_coverage(release)
     require(release['module_sha256'] == digest(PACKAGE / MODULE.name), 'public module changed')
     for delivery in release['deliveries']:
         require(len(delivery['installations']) == 1, 'expected one ABACUS installation')
@@ -217,6 +216,33 @@ def load_release():
     return release
 
 
+def validate_coverage(release):
+    delivered = [d['partition'] for d in release['deliveries']]
+    pending = release['pending_partitions']
+    require(bool(delivered) and len(set(delivered)) == len(delivered) and
+            len(set(pending)) == len(pending) and not set(delivered) & set(pending) and
+            set(delivered) | set(pending) == set(PARTITIONS), 'incomplete partition accounting')
+
+
+def verify_xc(evidence, identity, image_sha256):
+    require(evidence.get('verified') is True and evidence['identity'] == identity and
+            evidence['image_sha256'] == image_sha256, 'wrong GPU XC evidence')
+    require(set(evidence['cases']) == {'pbe', 'lda', 'hse'}, 'incomplete GPU XC cases')
+    for case in evidence['cases'].values():
+        require(all(0 <= case[key] <= limit for key, limit in
+                    [('energy_error_ev', 1e-5), ('force_error_ev_angstrom', 1e-5),
+                     ('stress_error_kbar', 1e-4)]), 'GPU XC numerical mismatch')
+        for device in ('cpu', 'gpu'):
+            audit = case['results'][device]['audit']
+            require(bool(audit) and all(str(row['library']).startswith(
+                '/opt/devtools/libxc/7.2.1/' + identity['partition'] + '/cuda-gnu13/lib/')
+                for row in audit), 'wrong Libxc runtime library')
+            calls = sum(row['device_calls'] for row in audit)
+            require((calls > 0) if device == 'gpu' else
+                    (calls == 0 and sum(row['host_calls'] for row in audit) > 0),
+                    'missing actual host/device XC calls')
+
+
 def preflight(release, project, physical_root=Path('/'), *, installed=False):
     plan = runtime_plan(release)
     for delivery in release['deliveries']:
@@ -235,6 +261,9 @@ def preflight(release, project, physical_root=Path('/'), *, installed=False):
                         publication[name]['artifact_sha256'] == delivery['image_sha256'] and
                         publication[name]['identity'] == publication['identity']
                         for name in names), 'incomplete acceptance proofs')
+            if delivery['partition'] != 'DSPRHBM':
+                xc = pinned(project / delivery['gpu_xc'], delivery['gpu_xc_sha256'])
+                verify_xc(xc, publication['identity'], delivery['image_sha256'])
             image = project / delivery['image']
             plain(image)
             require(delivery['origin_image'] == publication['artifact'] and digest(image) == delivery['image_sha256'] ==

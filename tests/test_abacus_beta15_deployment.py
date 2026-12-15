@@ -34,6 +34,16 @@ class AbacusBeta15DeploymentTests(baseline.AbacusDeploymentTests):
                     value['identity'] = publication['identity']
             publication_path.write_text(json.dumps(publication))
             delivery['publication_sha256'] = deploy.digest(publication_path)
+            xc = dict(verified=True, identity=publication['identity'],
+                      image_sha256=delivery['image_sha256'], cases={})
+            for name in ('pbe', 'lda', 'hse'):
+                xc['cases'][name] = dict(energy_error_ev=0.0, force_error_ev_angstrom=0.0,
+                    stress_error_kbar=0.0, results={device: dict(audit=[dict(
+                        library='/opt/devtools/libxc/7.2.1/4V100/cuda-gnu13/lib/libxc.so.15',
+                        host_calls=1, device_calls=int(device == 'gpu'))]) for device in ('cpu', 'gpu')})
+            xc_path = self.project / 'xc.json'
+            xc_path.write_text(json.dumps(xc))
+            delivery.update(gpu_xc=xc_path.name, gpu_xc_sha256=deploy.digest(xc_path))
             for spec in delivery['installations']:
                 source = self.project / spec['source'] / 'share/sai/manifest.json'
                 destination = self.project / 'public-manifest.json'
@@ -88,6 +98,26 @@ class AbacusBeta15DeploymentTests(baseline.AbacusDeploymentTests):
         row['publication_sha256'] = deploy.digest(path)
         self.refresh_plan_hash()
         with self.assertRaisesRegex(ValueError, 'incomplete acceptance'):
+            self.install()
+        self.assertEqual(list(self.physical.iterdir()), [])
+
+    def test_subset_requires_explicit_pending_partition_accounting(self):
+        release = dict(deliveries=[dict(partition='4V100')],
+                       pending_partitions=['16V100', '8V100V0', 'DSPRHBM'])
+        deploy.validate_coverage(release)
+        release['pending_partitions'].remove('16V100')
+        with self.assertRaisesRegex(ValueError, 'partition accounting'):
+            deploy.validate_coverage(release)
+
+    def test_gpu_xc_host_only_evidence_is_rejected_before_install(self):
+        delivery = self.release['deliveries'][0]
+        path = self.project / delivery['gpu_xc']
+        evidence = json.loads(path.read_text())
+        evidence['cases']['pbe']['results']['gpu']['audit'][0]['device_calls'] = 0
+        path.write_text(json.dumps(evidence))
+        delivery['gpu_xc_sha256'] = deploy.digest(path)
+        self.refresh_plan_hash()
+        with self.assertRaisesRegex(ValueError, 'actual host/device'):
             self.install()
         self.assertEqual(list(self.physical.iterdir()), [])
 

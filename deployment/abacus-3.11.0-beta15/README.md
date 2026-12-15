@@ -37,16 +37,9 @@ the GPU option covers LDA/GGA potentials and the semilocal HSE contribution.
 Meta-GGA, response kernels and separate force/stress evaluations retain CPU
 paths. Libxc OFR2 boundary diagnostics do not block this preinstallation.
 
-Status (2026-12-15): DSPRHBM, 4V100 and 8V100V0 builds and native export
-readback passed. V100 host/device PBE, LDA and HSE comparisons passed on 4V100
-and 8V100V0. DSPRHBM and 4V100 existing scientific acceptance passed; 8V100V0
-multinode recovery and the queued 16V100 build remain pending.
 
-`install.sh`, `install.py` and `3.11.0-beta15-auto` are administrator package
-templates. Eleven installer integrity tests passed, but no accepted four-partition
-`release.json` or `runtime-plan.json` has been produced and the private installation
-rehearsal is pending. These files alone are not an installable release. The installer
-refuses to proceed without the pinned manifests, scientific proofs and images.
-It preserves different existing files instead of overwriting them. The final module
-loads Libxc before CUDA 12.9.1 so that Libxc's CUDA 12.4 runtime path cannot take
-precedence over the application's newer CUDA runtime.
+Three partitions passed compilation, scientific qualification, native export and private installation rehearsal. 16V100 is still queued and excluded; A100 is unqualified.
+
+[REPORT.en.md](REPORT.en.md)
+
+The complete package includes pinned images, evidence, release.json and runtime-plan.json. The source installer alone is insufficient. prepare-release.py accepts an explicit partition subset and accounts for pending partitions. prepare-native-reference.py, private-rehearsal.py and verify-rehearsal.py reproduce private native qualification without writing public /opt.
