@@ -101,7 +101,13 @@ python3 deployment/libxc-7.2.1/prepare.py \
   --output /absolute/new/administrator-bundle
 ```
 
-只加入已完整验收的分区。目录包含 `release.json`、校验和、证据和导出脚本；保留其引用的 SIF。
+只加入已完整验收的构建。按主人批准复用 M40 时，加入已验收的 M40 作业并传入
+`--reuse-m80`。清单用独立的 `partition_aliases: {"8A100M80": "8A100M40"}`
+记录复用，与实测条目分开。CPU/CUDA 模块均在 M80 选择 M40 安装路径，保留严格的
+CPU 型号检查；不声称 M80 独立编译或通过 Libxc 验收。历史作业 3618932 记录的
+Threadripper PRO 5975WX 与 M40 构建 CPU 相同。
+
+目录包含 `release.json`、校验和、证据和导出脚本；保留其引用的 SIF。
 管理员确认路径后手动执行：
 
 ```bash

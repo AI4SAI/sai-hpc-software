@@ -6,10 +6,13 @@ from pathlib import Path
 import shutil
 import subprocess
 from build import LOCK, PACKAGE, CONTROL, checksum, write
+from export import check_aliases
 
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--run',type=Path,action='append',required=True)
 parser.add_argument('--output',type=Path,required=True)
+parser.add_argument('--reuse-m80',action='store_true',
+                    help='owner-approved M80 reuse of qualified M40; no independent M80 test claim')
 args=parser.parse_args()
 entries=[]
 for run in args.run:
@@ -35,6 +38,8 @@ for run in args.run:
         'payload':json.loads((run/'results/payload.json').read_text())})
 if len({e['partition'] for e in entries})!=len(entries):
     raise ValueError('duplicate partitions')
+aliases={'8A100M80':'8A100M40'} if args.reuse_m80 else {}
+check_aliases(entries,aliases)
 args.output.mkdir(parents=True,exist_ok=False)
 for name in ['export.py','inventory.py','README.md','README.zh.md','lock.json',
              'STATUS.md','STATUS.zh.md','verify.sh','check_grid.py','CMakeLists.txt',
@@ -42,6 +47,9 @@ for name in ['export.py','inventory.py','README.md','README.zh.md','lock.json',
              'diagnose_ofr2.py','diagnose_interfaces.sh']:
     shutil.copy2(PACKAGE/name,args.output/name)
 write(args.output/'release.json',{'version':'7.2.1','status':'accepted','entries':entries,
+      'partition_aliases':aliases,
+      'reuse_note':('M80 reuses M40 with the same CPU-model guard; no independent M80 Libxc qualification.'
+                   if aliases else None),
       'installation':'manual administrator export; public /opt not installed by qualification'})
 for run in args.run:
     partition=json.loads((run/'input/request.json').read_text())['partition']

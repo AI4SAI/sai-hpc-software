@@ -128,7 +128,14 @@ python3 deployment/libxc-7.2.1/prepare.py \
   --output /absolute/new/administrator-bundle
 ```
 
-Include only fully accepted partitions. The bundle contains `release.json`,
+Include only fully accepted builds. To apply the owner's approved M80 reuse,
+include the accepted M40 run and pass `--reuse-m80`. The manifest then records
+`partition_aliases: {"8A100M80": "8A100M40"}` separately from the tested entries.
+Both modules select the M40 installation on M80 and retain the exact CPU-model
+guard. This does not claim an independent M80 build or Libxc test. Historical
+job 3618932 recorded the same Threadripper PRO 5975WX CPU as the M40 build.
+
+The bundle contains `release.json`,
 checksums, evidence and the extraction script. Keep the referenced SIFs available.
 The administrator reviews the recorded paths and runs:
 

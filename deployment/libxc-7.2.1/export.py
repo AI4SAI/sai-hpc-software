@@ -32,19 +32,36 @@ def check_release(release):
             raise ValueError('unexpected installation prefix')
         if checksum(entry['image'])!=entry['sha256']:
             raise ValueError('SIF checksum mismatch: '+entry['image'])
+    check_aliases(release['entries'], release.get('partition_aliases', {}))
 
 
-def module_text(entries,backend):
+def check_aliases(entries, aliases):
+    if not aliases:
+        return
+    partitions={entry['partition'] for entry in entries}
+    if (aliases != {'8A100M80':'8A100M40'} or '8A100M40' not in partitions
+            or '8A100M80' in partitions):
+        raise ValueError('invalid partition reuse: requires qualified M40 without a separate M80 build')
+
+
+def module_text(entries,backend,aliases=None):
+    aliases=aliases or {}
+    check_aliases(entries, aliases)
     lines=['help([[Libxc 7.2.1, native per-partition build; C/C++, GNU Fortran 13.3;',
       'separate NVHPC 26.3 interface. MAXORDER=4; functional capabilities still apply.',
       'CUDA: SM70+SM80. Select XC_FLAGS_ON_HOST or XC_FLAGS_ON_DEVICE explicitly.',
-      'Use CPU module for applications without host/device-aware initialization.]])',
-      'conflict("libxc")','local partition = os.getenv("SLURM_JOB_PARTITION")','local models = {']
+      'Use CPU module for applications without host/device-aware initialization.',
+      ('8A100M80 reuses the M40 build; no independent M80 Libxc tests.' if aliases else ''),
+      ']])', 'conflict("libxc")','local partition = os.getenv("SLURM_JOB_PARTITION")',
+      'local aliases = {']
+    for partition,target in aliases.items():
+        lines.append('  ['+json.dumps(partition)+'] = '+json.dumps(target)+',')
+    lines += ['}', 'partition = aliases[partition] or partition', 'local models = {']
     for entry in entries:
         if backend=='cuda' and entry['partition']=='DSPRHBM': continue
         lines.append('  ['+json.dumps(entry['partition'])+'] = '+json.dumps(entry['cpu_model'])+',')
     lines += ['}', 'if mode() == "load" then',
-      '  if not partition or not models[partition] then LmodError("Use a validated Slurm partition.") end',
+      '  if not partition or not models[partition] then LmodError("Use a supported Slurm partition.") end',
       '  local f = io.open("/proc/cpuinfo", "r")',
       '  local info = f and f:read("*a") or ""', '  if f then f:close() end',
       '  local model = info:match("model name%s*:%s*([^\\n]+)")',
@@ -72,7 +89,8 @@ def export_release(release,root):
     backends=['cpu']
     if any(entry['partition']!='DSPRHBM' for entry in release['entries']):
         backends.append('cuda')
-    rendered={modules/('7.2.1-'+backend+'-auto.lua'):module_text(release['entries'],backend) for backend in backends}
+    rendered={modules/('7.2.1-'+backend+'-auto.lua'):module_text(
+        release['entries'],backend,release.get('partition_aliases')) for backend in backends}
     for path,text in rendered.items():
         if path.exists() and path.read_text()!=text:
             raise ValueError('refusing different existing module: '+str(path))

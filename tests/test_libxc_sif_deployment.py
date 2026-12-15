@@ -28,6 +28,15 @@ resume_cache=load('libxc_resume_cache','resume_cache.py')
 
 
 class LibxcSifTests(unittest.TestCase):
+    def test_partition_reuse_requires_qualified_source_and_no_duplicate_build(self):
+        aliases={'8A100M80':'8A100M40'}
+        for entries in [[],[{'partition':'8A100M40'},{'partition':'8A100M80'}]]:
+            with self.assertRaisesRegex(ValueError,'invalid partition reuse'):
+                export.check_aliases(entries,aliases)
+        export.check_aliases([{'partition':'8A100M40'}],aliases)
+        with self.assertRaisesRegex(ValueError,'invalid partition reuse'):
+            export.check_aliases([{'partition':'4V100'}],{'8A100M80':'4V100'})
+
     def test_two_gpu_build_requests_matching_cpu_and_compiler_resources(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp)

@@ -1,6 +1,8 @@
-# Libxc 7.2.1 验收进度 — 北京时间 2026-12-15 15:53
+# Libxc 7.2.1 验收进度 — 北京时间 2026-12-15 16:55
 
-DSPRHBM CPU 与 4V100、16V100、8A100M40 的 CPU/CUDA 已完成 SIF、原生导出及管理员私有安装验收，可交付这四个分区。其余分区仍在编译或排队，尚未公共安装。OFR2 人工边界诊断不阻塞预装。
+16:55 更新：旧构建 3652418 超时；两卡续编 3658688 已获 12 核、92 GiB，但在编译前因 overlay I/O 错误失败。只读文件系统检查确认大量损坏，故保留原始证据、不复用该缓存。已提交干净源码的两卡六路新构建 3661463，已在 8v100v0n07 运行，实际 12 核、92 GiB，限时 120 分钟；CPU 编译完成，24 项上游测试仍在执行，CUDA 尚未完成。配方 81b6d6b 的 12 项专项测试及两项云端 CI 均通过。17:10 北京时间继续跟进。
+
+DSPRHBM CPU 与 4V100、16V100、8A100M40 的 CPU/CUDA 已完成 SIF、原生导出及管理员私有安装验收，可交付这四个分区。8V100V0 仍在构建；M80 按主人决定复用 M40，尚未公共安装。OFR2 人工边界诊断不阻塞预装。
 
 ## 验收范围
 
@@ -16,8 +18,8 @@ OFR2 低密度、零梯度高阶导数问题保留为上游数值诊断；未修
 | 4V100 | 3651069 → 3653231、3653704 | CPU 24/24、CUDA 20/20；overlay、SIF、原生导出及管理员私有安装均通过 |
 | 16V100 | 3652395、3658434 | CPU 24/24、CUDA 20/20；三条验收路径与管理员私有安装通过 |
 | 8A100M40 | 3652399、3658435 | CPU 24/24、CUDA 20/20；三条验收路径与管理员私有安装通过 |
-| 8V100V0 | 3652418 | CPU 24/24；CUDA 约 69%，仍运行 |
-| 8A100M80 | 3652455 | 排队，尚未实测 |
+| 8V100V0 | 3652418 → 3658688 → 3661463 | 旧作业超时、缓存损坏；干净重编运行中，CPU 编译完成，上游测试进行中，尚未验收 |
+| 8A100M80 | 3652455 已取消 | 按主人决定复用 M40 产物；无独立实测，模块映射已实现，待最终打包 |
 
 4V100 恢复 3653231 在 4v100n21 成功完成（10 分 27 秒），CPU 型号核对通过。原节点排期过长，故解除了待运行作业的节点绑定，没有重复提交。r7 配方复制原 overlay 至新目录，保留旧日志，不重编 Libxc。SIF 和原生导出 common 404 数组通过，device 最大容差比 0.0310382；管理员演练 3653704（4v100n32，52 秒）及 3653705（d9470n03，3 秒）均 COMPLETED 0:0，模块加载/卸载和私有产物实际消费者通过。
 
@@ -29,7 +31,7 @@ OFR2 低密度、零梯度高阶导数问题保留为上游数值诊断；未修
 
 ## 当前管理员包
 
-SAI 路径：/org/org-open-sai/proj-sai-hpc-software/tasks/libxc-7.2.1-sif-delivery-20261215/four-partition-bundle。release.json 含 DSPRHBM CPU，以及 4V100、16V100、8A100M40 CPU/CUDA；不含 8V100V0 或 8A100M80。管理员在该目录先运行 sha256sum -c SHA256SUMS，再运行 python3 export.py 检查，最后手动执行 python3 export.py --install 复制到公共 /opt；本任务未执行公共复制。私有演练目录为同级 private-four-partition。
+SAI 路径：/org/org-open-sai/proj-sai-hpc-software/tasks/libxc-7.2.1-sif-delivery-20261215/four-partition-bundle。release.json 含 DSPRHBM CPU，以及 4V100、16V100、8A100M40 CPU/CUDA；当前包不含 8V100V0 或 8A100M80；主人决定等 8V100V0 验收完成，再统一交付，并让 M80 复用 M40。管理员在该目录先运行 sha256sum -c SHA256SUMS，再运行 python3 export.py 检查，最后手动执行 python3 export.py --install 复制到公共 /opt；本任务未执行公共复制。私有演练目录为同级 private-four-partition。
 
 4V100 SIF SHA256：da2297a5629e08210aa83ff7e8e7c29d6ea07965b46e0940fe4b2456ef63894b。SIF 文件仍在 release.json 指向的项目 runs 目录，须保留。未来扩展分区会改变自动模块内容，现脚本会拒绝覆盖不同模块；管理员需另行审核模块更新，不应盲目覆盖。
 
@@ -47,7 +49,7 @@ SAI 路径：/org/org-open-sai/proj-sai-hpc-software/tasks/libxc-7.2.1-sif-deliv
 | 4V100 | znver4 | 开 | 开 |
 | 8V100V0 | skylake-avx512 | 开 | 开 |
 | 16V100、8A100M40 | znver3 | 开 | 关 |
-| 8A100M80 | 未实测 | 未实测 | 未实测 |
+| 8A100M80 | 复用 M40 的 znver3 产物 | 继承 M40 | 继承 M40；无独立 Libxc 实测 |
 
 以上是实际节点的编译器设置，不是性能测试。GCC 13 的 znver4 名称不等于实际 CPU 代际；模块另核对实测 CPU 型号。
 
@@ -55,12 +57,12 @@ SAI 路径：/org/org-open-sai/proj-sai-hpc-software/tasks/libxc-7.2.1-sif-deliv
 
 OFR2 旧失败 3649941、3649943、3650213、3651069 保留。密度 1e-8、零 sigma/lapl 的非极化 v2sigma2，上游 50/100/200 位参考约 -1.226e10，CPU 约 -6.714e13，GPU 约 1.539e14；CPU 也偏离参考。这一边界高阶导数不属于预装门槛。
 
-原生 16V100 3649844 内存不足，SIF 改用单路编译。只读 SIF 的 NVHPC 初始化由私有 NVLOCALRC 修复，错误选项尝试 3651193 保留，3651220 恢复通过；接口测试的模块目录和 Fortran 整数组传参修复由 3651940/3651941 验证。
+原生 16V100 3649844 内存不足，早期 SIF 使用单路编译；新两卡作业有 92 GiB，使用受限六路并行。只读 SIF 的 NVHPC 初始化由私有 NVLOCALRC 修复，错误选项尝试 3651193 保留，3651220 恢复通过；接口测试的模块目录和 Fortran 整数组传参修复由 3651940/3651941 验证。
 
-## 配方检查与待办
+## M80 复用与剩余验收
 
-恢复代码 be3a225489be8cf3c088ea4afd0c0d479532b94d 已推送分支 Stardust0831/libxc-7.2.1-sif，9 项本地专项测试及 shell 语法通过。作者和提交者均核对为 Jiacheng Xu / Stardust0831。两项云端 CI 通过：
-[CP2K](https://github.com/AI4SAI/sai-hpc-software/actions/runs/49467785765)、
-[HPC software](https://github.com/AI4SAI/sai-hpc-software/actions/runs/49467785767)。
+历史 GPU4PySCF 作业 3618932 的原始 lscpu 日志确认 8a100m80n01 使用 AMD Ryzen Threadripper PRO 5975WX 32-Cores，与 M40 的 Libxc 构建相同，均支持 AVX2。此记录仅用于硬件兼容核对，不是 M80 的 Libxc 科学验收。日志来源为 /home/stardust/gpu4pyscf-191-sm7080-20261214/admin/evidence/logs/water-3618932.log。
 
-早期本地全仓 3 项失败、17 项错误与原基线一致，涉及权限和临时路径限制，不称全仓通过。后续继续其余分区的构建、SIF/导出和私有安装验收；A100M80 仍须实际分区证据。16:20 北京时间在同对话自动跟进。文档提交 3d7e498 的 CI 49474143576 已通过。8V100V0 作业限时四小时，若超时应保存 overlay 并增量续编；M80 尚在排队。
+prepare.py 的 --reuse-m80 将复用单列为 partition_aliases，不伪造 M80 构建条目。CPU/CUDA 模块指向 M40 安装路径，仍检查实际 CPU 型号。13 项 Python 专项测试通过；SAI Lua 运行时的 12 个模拟模块场景通过，覆盖路由、拒绝不匹配 CPU、无分区和卸载。这不是计算节点的 M80 实测。
+
+并行构建配方 81b6d6b 的两项云端 CI（49498990700、49498991006）通过。早期全仓本地测试的 3 项失败、17 项错误与基线一致，不称全仓通过。8V100V0 完成后仍须检查 CUDA 上游测试、三条验收路径及管理员私有安装，并生成统一包；不重复提交现有作业。17:10 北京时间同对话继续。OFR2 不阻塞，公共安装留给管理员。
