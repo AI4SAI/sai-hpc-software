@@ -1,6 +1,6 @@
-# Libxc 7.2.1 qualification — 2026-12-15 13:50 Beijing
+# Libxc 7.2.1 qualification — 2026-12-15 15:53 Beijing
 
-DSPRHBM CPU and 4V100 CPU/CUDA have passed SIF, native export and private administrator installation qualification and are ready for delivery on these two partitions. Other partitions are building or queued. No public installation has been performed. The synthetic OFR2 boundary diagnostic does not block preinstallation.
+DSPRHBM CPU and CPU/CUDA builds for 4V100, 16V100 and 8A100M40 have passed SIF, native export and private administrator installation qualification and are ready for delivery on these four partitions. Other partitions are building or queued. No public installation has been performed. The synthetic OFR2 boundary diagnostic does not block preinstallation.
 
 ## Acceptance scope
 
@@ -14,18 +14,22 @@ The low-density, zero-gradient OFR2 high-derivative issue is retained as an upst
 | --- | --- | --- |
 | DSPRHBM | 3650987, 3651220, 3651313, 3653705 | CPU upstream 24/24; SIF, native export, private administrator copy and module load/unload passed |
 | 4V100 | 3651069 → 3653231, 3653704 | CPU upstream 24/24 and CUDA 20/20; overlay, SIF, native export and private administrator installation passed |
-| 16V100 | 3652395 | r6 SIF build running |
-| 8A100M40 | 3652399 | r6 SIF build running |
-| 8V100V0 | 3652418 | r6 SIF build running |
+| 16V100 | 3652395, 3658434 | CPU upstream 24/24, CUDA 20/20; three qualification routes and private administrator installation passed |
+| 8A100M40 | 3652399, 3658435 | CPU upstream 24/24, CUDA 20/20; three qualification routes and private administrator installation passed |
+| 8V100V0 | 3652418 | CPU 24/24; CUDA about 69%, running |
 | 8A100M80 | 3652455 | Queued; untested |
 
 4V100 recovery 3653231 completed successfully on 4v100n21 in 10 minutes 27 seconds and passed the CPU-model check. The pending job's node binding was removed because the original node had a long wait; no duplicate job was submitted. The r7 recipe copies the original overlay to a new directory, preserves old receipts and does not recompile Libxc. SIF and native export passed 404 common arrays, with worst device tolerance ratio 0.0310382. Administrator rehearsals 3653704 (4v100n32, 52 seconds) and 3653705 (d9470n03, 3 seconds) both completed 0:0, passing module load/unload and actual consumers against the private copy.
 
 Project runs: runs/libxc721-sif-20261215-{r1-DSPRHBM,r3-4V100,r7-recovery-4V100,r6-<partition>}. The CPU pilot is tasks/libxc-7.2.1-sif-delivery-20261215/cpu-pilot and contains no GPU partition. The final manifest includes only partitions passing all three acceptance routes and Slurm completion. An administrator manually copies to public paths; this task neither uses saiuser01 nor writes public installations.
 
+## New 16V100 and A100M40 qualification
+
+3652395 (3:05:32) and 3652399 (2:57:36) completed successfully, each passing CPU/CUDA upstream 24/24 and 20/20. Overlay, SIF and exported-native routes passed C/C++, GNU/NVHPC Fortran, real GPU calls and 404 common arrays; worst device tolerance ratios were both 0.0486903. New private installation rehearsals 3658434 (16v100n77, 15 seconds) and 3658435 (8a100m40n01, 10 seconds) passed module load/unload and actual consumers; 3658434 also checked installation idempotence. DSPRHBM/4V100 retain the same qualified SIFs and evidence from 3653705/3653704, without rebuilding.
+
 ## Current administrator bundle
 
-SAI path: /org/org-open-sai/proj-sai-hpc-software/tasks/libxc-7.2.1-sif-delivery-20261215/cpu-v100-bundle. release.json includes only DSPRHBM CPU and 4V100 CPU/CUDA. In that directory, the administrator runs sha256sum -c SHA256SUMS, then python3 export.py to check, and finally manually runs python3 export.py --install to copy to public /opt. This task has not performed the public copy. The private rehearsal root is the sibling private-cpu-v100 directory.
+SAI path: /org/org-open-sai/proj-sai-hpc-software/tasks/libxc-7.2.1-sif-delivery-20261215/four-partition-bundle. release.json includes DSPRHBM CPU and CPU/CUDA for 4V100, 16V100 and 8A100M40; it excludes 8V100V0 and 8A100M80. In that directory, the administrator runs sha256sum -c SHA256SUMS, then python3 export.py to check, and finally manually runs python3 export.py --install to copy to public /opt. This task has not performed the public copy. The private rehearsal root is the sibling private-four-partition directory.
 
 4V100 SIF SHA256: da2297a5629e08210aa83ff7e8e7c29d6ea07965b46e0940fe4b2456ef63894b. Retain the SIF files referenced by release.json under project runs. Adding partitions later changes the automatic modules; the current exporter refuses differing modules, so an administrator must separately review module updates rather than overwrite blindly.
 
@@ -59,4 +63,4 @@ Recovery code be3a225489be8cf3c088ea4afd0c0d479532b94d is on branch Stardust0831
 [CP2K](https://github.com/AI4SAI/sai-hpc-software/actions/runs/49467785765),
 [HPC software](https://github.com/AI4SAI/sai-hpc-software/actions/runs/49467785767).
 
-The earlier full local suite had three failures and 17 errors matching the baseline, involving permissions and temporary-path restrictions; it is not described as fully passing. Remaining work is to qualify builds, SIFs/exports and private installations on the other partitions. A100M80 still requires actual partition evidence. The next same-chat continuation is scheduled for 14:30 Beijing. Documentation commit c4c8ae7 CI 49468736298 also passed.
+The earlier full local suite had three failures and 17 errors matching the baseline, involving permissions and temporary-path restrictions; it is not described as fully passing. Remaining work is to qualify builds, SIFs/exports and private installations on the other partitions. A100M80 still requires actual partition evidence. The next same-chat continuation is scheduled for 16:20 Beijing. Documentation commit 3d7e498 CI 49474143576 passed. The 8V100V0 job has a four-hour limit; preserve its overlay and resume incrementally if it times out. M80 remains queued.
