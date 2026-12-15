@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""One afterok XC qualification per build; preserve ambiguous receipts."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('build_run', type=Path)
+    args = parser.parse_args()
+    build = args.build_run.resolve()
+    root = Path('/org/org-open-sai/proj-sai-hpc-software')
+    if build.parent != root / 'runs':
+        raise ValueError('unexpected build path')
+    request = json.loads((build / 'request.json').read_text())
+    partition = request['identity']['partition']
+    if partition not in ('4V100', '16V100', '8V100V0'):
+        raise ValueError('GPU XC validation requires a qualified GPU target')
+    previous = (build / 'job.id').read_text().strip()
+    if not previous.isdecimal():
+        raise ValueError('invalid build job receipt')
+    task = root / 'runtime-tests' / (build.name + '-xc')
+    task.mkdir(exist_ok=True)
+    with (task / 'submit.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if (task / 'submission-intent.json').exists():
+            raise ValueError('qualification already claimed; inspect the receipt and queue')
+        q = shlex.quote
+        recipe = Path(__file__).resolve().parent
+        lines = ['#!/bin/bash', '#SBATCH --job-name=abacus-b15-xc-' + partition,
+                 '#SBATCH --account=proj-sai-hpc-software', '#SBATCH --partition=' + partition,
+                 '#SBATCH --qos=' + ('flood-1o2gpu' if partition == '16V100' else 'rush-1o2gpu'),
+                 '#SBATCH --nodes=1', '#SBATCH --ntasks=1', '#SBATCH --gpus-per-node=1',
+                 '#SBATCH --time=60', '#SBATCH --dependency=afterok:' + previous,
+                 '#SBATCH --kill-on-invalid-dep=yes', '#SBATCH --export=NIL',
+                 '#SBATCH --chdir=' + str(task), '#SBATCH --output=' + str(task / 'slurm-%j.log'),
+                 'set -eo pipefail', 'umask 077',
+                 'export PATH=/usr/local/bin:/usr/bin:/bin',
+                 'export SAI_SOFTWARE_ROOT=' + q(str(root)),
+                 'mkdir -p apptainer-tmp apptainer-cache',
+                 'export APPTAINER_TMPDIR=' + q(str(task / 'apptainer-tmp')),
+                 'export APPTAINER_CACHEDIR=' + q(str(task / 'apptainer-cache')),
+                 'python3 ' + q(str(Path(request['controller']) / 'software_controller.py')) +
+                 ' monitor ' + q(build.name) + ' --timeout 60 --interval 5',
+                 'artifact=$(cat ' + q(str(build / 'artifact.path')) + ')',
+                 'python3 ' + q(str(recipe / 'verify_xc.py')) + ' "$artifact" ' + q(str(task / 'result'))]
+        script = task / 'job.sbatch'
+        script.write_text('\n'.join(lines) + '\n')
+        subprocess.run(['bash', '-n', str(script)], check=True)
+        subprocess.run(['sbatch', '--test-only', str(script)], check=True)
+        (task / 'submission-intent.json').write_text(json.dumps(dict(build=str(build), recipe=str(recipe))) + '\n')
+        job = subprocess.check_output(['sbatch', '--parsable', str(script)], text=True).strip().split(';')[0]
+        if not job.isdecimal():
+            raise ValueError('ambiguous sbatch receipt; reconcile before retry')
+        (task / 'job.id').write_text(job + '\n')
+        print(job, task)
+
+
+if __name__ == '__main__':
+    main()
