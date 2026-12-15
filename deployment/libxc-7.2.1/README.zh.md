@@ -1,0 +1,90 @@
+# Libxc 7.2.1：SIF 构建与管理员手动预装
+
+验收仍在进行，见[当前证据与阻塞](STATUS.zh.md)。
+
+本配方在真实 SAI 计算节点上，**于文件型可写 overlay 内编译**，直接安装到最终路径：
+
+`/opt/devtools/libxc/7.2.1/<PARTITION>/{cpu,cuda}-gnu13`
+
+然后封装不可变 SIF。管理员再从镜像复制完整安装目录到公共路径。
+有配方或容器构建通过，均不等于公共安装已经完成。
+
+## 配置与覆盖
+
+- 官方 7.2.1 标签、提交和源码包 SHA256 固定于 `lock.json`。
+- GCC/GFortran 13.3.0、CUDA 12.4.1，另提供 NVHPC 26.3 Fortran 包装接口。
+- C/C++ 使用 C API；GNU 和 NVHPC 的 Fortran 模块分别提供。
+- CPU/CUDA 共享库，`MAXORDER=4`；实际导数阶数仍取决于各泛函的实现能力。
+- CUDA 内含 SM70、SM80 原生设备代码，面向 V100、A100。
+- 各计算节点原生求值 `-O3 -march=native -mtune=native`；关闭浮点收缩，不启用 fast-math。
+- 目标为 DSPRHBM 及五个 V100/A100 分区。**只有验收后的 `release.json` 列出的分区才算覆盖**，排队不是验收。
+
+GNU 与 NVHPC 的 `.mod` 不可互换。GNU 消费者链接 `Libxc::xcf03` 或 `lib/libxcf03.so`；
+NVHPC 消费者使用 `fortran/nvhpc26.3/include` 和其 `lib/libxcf03.so`，
+再链接同一份 `lib/libxc.so`。其他 Fortran 编译器尚未验收。
+
+## 复用
+
+在 SAI 使用本仓库的冻结快照。在登录/控制端下载 `lock.json` 指定源码并核对 SHA256，
+用 `test-requirements.txt` 准备私有 Python 3.12 测试环境；它只服务验收，不是安装后 C 库的运行依赖。
+运行期间保持输入源码与测试环境不变。编译容器禁网，不在其中下载依赖。
+
+```bash
+python3 deployment/libxc-7.2.1/build.py submit \
+  --run-id libxc721-sif-YYYYMMDD-r1 --partition 4V100 \
+  --input /absolute/source-cache --test-env /absolute/private-test-env
+```
+
+对所需分区分别提交，重试使用新 run ID。GPU 作业申请一张卡，由平台配 CPU/内存；
+CPU 作业申请八核、16 GiB，并发三路编译；GPU 作业单路编译，控制 CUDA 四阶导数编译的峰值内存。
+源码、构建、安装、SquashFS 打包均在 overlay 内；
+只有日志与最终镜像文件写到宿主。编译器/CUDA 目录只读挂载，
+**不把整个 `/opt/devtools` 挂入而遮住镜像内的安装目录**。
+
+配方复用仓库 `cp2k_image_driver.py`、固定校验和的 overlay 驱动、
+`remote_controller.container_command` 和 `create_rootfs.sh`。
+提交时记录配方文件哈希、源码及基础镜像身份、测试依赖版本；提交后改动配方会被拒绝。
+应保留已提交快照，用另一快照修订后续配方。
+
+## 验收
+
+先运行未改断言的上游 CTest，再检查安装后的 CMake C/C++/Fortran 消费者、
+GNU/NVHPC Fortran 和 CPU/GPU 泛函值及导数。数值网格包含 LDA、PBE、HSE06、
+LC-wPBE、SCAN、TPSS、OFR2，自旋/非自旋、精确自旋分界点、小梯度及低密度。
+CUDA 路径使用真实设备数组；Fortran GPU 测试检查显存分配、复制返回值和解析 LDA 结果。
+同样的检查分别在最终 SIF 和私有导出的原生目录执行；导出文件须与编译产物逐字节一致。
+
+这不代表 ABACUS 端到端验收、多 GPU 性能或所有科学输入均已验证。失败阶段与 overlay 保留，
+测试失败阻止生成发布清单。
+
+## 管理员交付
+
+实际作业成功结束后生成交付目录，例如：
+
+```bash
+python3 deployment/libxc-7.2.1/prepare.py \
+  --run /org/org-open-sai/proj-sai-hpc-software/runs/<run-id>-4V100 \
+  --run /org/org-open-sai/proj-sai-hpc-software/runs/<run-id>-16V100 \
+  --output /absolute/new/administrator-bundle
+```
+
+只加入已完整验收的分区。目录包含 `release.json`、校验和、证据和导出脚本；保留其引用的 SIF。
+管理员确认路径后手动执行：
+
+```bash
+cd /absolute/administrator-bundle
+sha256sum -c SHA256SUMS
+python3 export.py                 # 只检查
+python3 export.py --install       # 手动复制到 /opt，最后安装版本模块
+```
+
+私有演练增加 `--install --root /absolute/private-trial`，module 中保留最终 `/opt` 路径。
+管理员脚本不执行镜像中的程序，只读 SIF 元数据并使用 `unsquashfs`，核对文件哈希和相对链接，
+拒绝覆盖不同内容，最后写模块。不改默认模块，也不删除旧版。
+
+模块为 `libxc/7.2.1-cpu-auto`、`libxc/7.2.1-cuda-auto`，按分区选择并拒绝不同于验收机器的 CPU 型号。
+CUDA 消费者须显式选择 `XC_FLAGS_ON_HOST` 或 `XC_FLAGS_ON_DEVICE`，使用匹配地址。
+未适配初始化接口的程序应使用 CPU 模块。
+
+管理员安装后，在计算节点以公共路径重新执行 `verify.sh` 并检查 module 加载/卸载，随后再宣布可用。
+公共安装是独立步骤，本配方不会登录 saiuser01。

@@ -1,0 +1,82 @@
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+PACKAGE=Path(__file__).resolve().parents[1]/'deployment/libxc-7.2.1'
+
+
+def load(name,filename):
+    sys.path.insert(0,str(PACKAGE))
+    try:
+        spec=importlib.util.spec_from_file_location(name,PACKAGE/filename)
+        module=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        sys.path.remove(str(PACKAGE))
+
+
+build=load('libxc_sif_build','build.py')
+export=load('libxc_sif_export','export.py')
+inventory=load('libxc_sif_inventory','inventory.py')
+
+
+class LibxcSifTests(unittest.TestCase):
+    def test_final_prefix_is_not_hidden_by_host_devtools(self):
+        run=Path('/org/org-open-sai/proj-sai-hpc-software/runs/libxc-test')
+        request={'input':'/tmp/libxc-input','test_env':'/tmp/libxc-testenv','partition':'16V100'}
+        command=build.container(run,request,['bash','/recipe/entry.sh','build'],overlay=run/'work.ext3')
+        binds=[command[i+1] for i,word in enumerate(command[:-1]) if word=='--bind']
+        self.assertNotIn('/opt/devtools:/opt/devtools:ro',binds)
+        self.assertIn(build.LOCK['gcc']+':'+build.LOCK['gcc']+':ro',binds)
+        self.assertIn(build.LOCK['cuda']+':'+build.LOCK['cuda']+':ro',binds)
+        self.assertIn(str(run/'results')+':/results:rw',binds)
+        self.assertTrue(all(b.endswith(':ro') or b==str(run/'results')+':/results:rw' for b in binds))
+        self.assertIn('--containall',command)
+        self.assertIn('--no-home',command)
+        self.assertIn('none',command)
+
+    def test_payload_link_cannot_escape_export(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            (root/'file').write_text('payload')
+            (root/'link').symlink_to('file')
+            rows=inventory.inventory(root)
+            self.assertEqual(rows[-1]['target'],'file')
+            (root/'link').unlink()
+            (root/'link').symlink_to('/etc/passwd')
+            with self.assertRaisesRegex(ValueError,'nonlocal link'):
+                inventory.inventory(root)
+
+    def test_unaccepted_release_cannot_be_installed(self):
+        with self.assertRaisesRegex(ValueError,'unaccepted release'):
+            export.check_release({'status':'pending','version':'7.2.1','entries':[]})
+
+    def test_conflicting_existing_prefix_prevents_extraction(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            target=root/'opt/devtools/libxc/7.2.1/DSPRHBM'
+            target.mkdir(parents=True)
+            (target/'owner-data').write_text('keep')
+            entry={'partition':'DSPRHBM','prefix':'/opt/devtools/libxc/7.2.1/DSPRHBM',
+                   'cpu_model':'test-cpu','image':'/unused.sif','sha256':'0'*64,'payload':[]}
+            release={'status':'accepted','version':'7.2.1','entries':[entry]}
+            with patch.object(export,'checksum',return_value='0'*64), patch.object(export.subprocess,'run') as run:
+                with self.assertRaisesRegex(ValueError,'different existing installation'):
+                    export.export_release(release,root)
+                run.assert_not_called()
+            self.assertEqual((target/'owner-data').read_text(),'keep')
+
+    def test_cuda_module_does_not_advertise_cpu_partition(self):
+        entries=[{'partition':'DSPRHBM','cpu_model':'CPU'},{'partition':'8A100M40','cpu_model':'GPU host'}]
+        text=export.module_text(entries,'cuda')
+        self.assertNotIn('["DSPRHBM"]',text)
+        self.assertIn('["8A100M40"]',text)
+
+
+if __name__=='__main__':
+    unittest.main()

@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Prepare a release manifest only for SIFs with completed scientific acceptance."""
+import argparse
+import json
+from pathlib import Path
+import shutil
+import subprocess
+from build import LOCK, PACKAGE, CONTROL, checksum, write
+
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--run',type=Path,action='append',required=True)
+parser.add_argument('--output',type=Path,required=True)
+args=parser.parse_args()
+entries=[]
+for run in args.run:
+    completed=json.loads((run/'results/completed.json').read_text())
+    request=completed['request']
+    if (completed['accepted'] is not True or request['lock']!=LOCK
+            or completed['routes']!=['overlay-build','sif','exported-native']):
+        raise ValueError('unqualified SIF: '+str(run))
+    for phase in ['build-accept','sif-accept','native-accept']:
+        if (run/'results'/phase/'PASS').read_text().strip()!='PASS':
+            raise ValueError('missing acceptance: '+phase)
+    state=subprocess.check_output(['sacct','-X','-j',completed['job'],'-nP','--format=JobID,State,ExitCode'],text=True).strip()
+    if state!=completed['job']+'|COMPLETED|0:0':
+        raise ValueError('Slurm job not successfully completed: '+state)
+    if checksum(completed['image'])!=completed['image_sha256']:
+        raise ValueError('SIF changed')
+    cpu=json.loads((run/'results/cpu.json').read_text())
+    model=next(x['data'] for x in cpu['lscpu'] if x['field']=='Model name:')
+    entries.append({'partition':request['partition'],'prefix':request['prefix'],
+        'cpu_model':model,'image':completed['image'],'sha256':completed['image_sha256'],
+        'job':completed['job'],'recipe_sha256':request['recipe_sha256'],
+        'payload':json.loads((run/'results/payload.json').read_text())})
+if len({e['partition'] for e in entries})!=len(entries):
+    raise ValueError('duplicate partitions')
+args.output.mkdir(parents=True,exist_ok=False)
+for name in ['export.py','inventory.py','README.md','README.zh.md','lock.json',
+             'STATUS.md','STATUS.zh.md','verify.sh','check_grid.py','CMakeLists.txt',
+             'consumer.c','consumer.f90','consumer_gpu.f90']:
+    shutil.copy2(PACKAGE/name,args.output/name)
+write(args.output/'release.json',{'version':'7.2.1','status':'accepted','entries':entries,
+      'installation':'manual administrator export; public /opt not installed by qualification'})
+for run in args.run:
+    partition=json.loads((run/'input/request.json').read_text())['partition']
+    shutil.copytree(run/'results',args.output/'evidence'/partition)
+with (args.output/'SHA256SUMS').open('w') as output:
+    for path in sorted(args.output.rglob('*')):
+        if path.is_file() and path.name!='SHA256SUMS':
+            output.write(checksum(path)+'  '+str(path.relative_to(args.output))+'\n')
+print(args.output)

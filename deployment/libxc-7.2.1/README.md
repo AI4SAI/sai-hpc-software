@@ -1,0 +1,112 @@
+# Libxc 7.2.1: SIF builds and manual native preinstallation
+
+Qualification is in progress; see [current evidence and blockers](STATUS.md).
+
+This recipe builds Libxc **inside a managed file-backed overlay**, on the actual
+SAI compute partition, at its final path:
+
+`/opt/devtools/libxc/7.2.1/<PARTITION>/{cpu,cuda}-gnu13`
+
+The result is an immutable SIF. An administrator subsequently copies the exact
+installation directory out of that SIF. A source recipe or a passing container
+build alone does not establish that the public installation has been completed.
+
+## Configuration and coverage
+
+- Official tag 7.2.1, commit and archive SHA256 pinned in `lock.json`.
+- GCC/GFortran 13.3.0, CUDA 12.4.1, separate NVHPC 26.3 Fortran wrapper.
+- C/C++ C API, GNU Fortran modules, independent NVHPC Fortran modules.
+- Shared CPU and CUDA libraries, `MAXORDER=4`; individual functional capabilities
+  still determine which derivatives are available.
+- CUDA native device images for **SM70 and SM80**, covering V100 and A100.
+- `-O3 -march=native -mtune=native` evaluated on each compute node; floating-point
+  contraction stays disabled and fast-math is not enabled.
+- Targets: DSPRHBM and the five V100/A100 partitions. **Only partitions in an
+  accepted `release.json` are qualified.** A queued partition is not coverage.
+
+Compiler-generated Fortran `.mod` files are not portable between GNU and NVHPC.
+GNU applications link `Libxc::xcf03` or `lib/libxcf03.so`; NVHPC applications use
+`fortran/nvhpc26.3/include` and `fortran/nvhpc26.3/lib/libxcf03.so`, together with
+the same `lib/libxc.so`. Other Fortran compilers are not yet qualified.
+
+## Reproduce
+
+Use a frozen checkout of this repository on SAI. On the login/controller host,
+download the source URL in `lock.json` and verify its SHA256. Prepare a private
+Python 3.12 test environment using `test-requirements.txt`; the environment is
+used only for acceptance, not as a runtime dependency of the installed C library.
+Keep the environment and source immutable during the run. No downloads take
+place in the build container, whose network is disabled.
+
+```bash
+python3 deployment/libxc-7.2.1/build.py submit \
+  --run-id libxc721-sif-YYYYMMDD-r1 --partition 4V100 \
+  --input /absolute/source-cache --test-env /absolute/private-test-env
+```
+
+Repeat for each desired partition using a new run ID. GPU jobs request one GPU;
+the site supplies its CPU/memory resources. CPU jobs request eight CPUs and 16 GiB.
+CPU jobs use three compiler processes; GPU jobs use one to bound peak memory
+during fourth-derivative CUDA compilation. Source, build tree, install tree and
+SquashFS creation stay in the overlay; only results and final image bytes leave it.
+Host dependencies are bound read-only at specific compiler/CUDA directories.
+In particular, `/opt/devtools` is **not** bound over the image installation.
+
+The recipe reuses `controller/cp2k_image_driver.py`, the pinned managed overlay
+driver, `remote_controller.container_command`, and `create_rootfs.sh`.
+Every submission records recipe-file hashes, source/base image identity and test
+package versions. Changing a recipe after submission is rejected. Preserve the
+submitted checkout or use another checkout for later revisions.
+
+## Acceptance
+
+Each build runs upstream CTest with unchanged assertions, then checks installed
+CMake C/C++/Fortran consumers, GNU and NVHPC Fortran, and CPU/GPU functional values
+and derivatives. The grid covers LDA, PBE, HSE06, LC-wPBE, SCAN, TPSS and OFR2,
+polarized/unpolarized densities, exact spin ties, and small gradients/densities.
+CUDA evaluation uses actual device arrays. Fortran GPU tests check allocation,
+copy status and analytic LDA results. The same checks run against the final SIF
+and directly against a private extracted native directory. The exported file
+inventory must match the compiled installation byte for byte.
+
+Passing these checks does not establish ABACUS end-to-end acceptance, multi-GPU
+performance, or correctness for every possible scientific input. Failed phases
+and their overlays are retained. A failed test blocks release preparation.
+
+## Administrator delivery
+
+After the jobs finish successfully:
+
+```bash
+python3 deployment/libxc-7.2.1/prepare.py \
+  --run /org/org-open-sai/proj-sai-hpc-software/runs/<run-id>-4V100 \
+  --run /org/org-open-sai/proj-sai-hpc-software/runs/<run-id>-16V100 \
+  --output /absolute/new/administrator-bundle
+```
+
+Include only fully accepted partitions. The bundle contains `release.json`,
+checksums, evidence and the extraction script. Keep the referenced SIFs available.
+The administrator reviews the recorded paths and runs:
+
+```bash
+cd /absolute/administrator-bundle
+sha256sum -c SHA256SUMS
+python3 export.py                 # check only
+python3 export.py --install       # manual copy to /opt, then versioned modules
+```
+
+For a private rehearsal, pass `--install --root /absolute/private-trial`. The
+module files retain their final `/opt` paths. No program from the SIF is executed
+by the administrator script; it uses SIF metadata and `unsquashfs`, verifies file
+hashes and relative links, refuses different existing contents, and publishes
+modules last. It does not change defaults or remove older Libxc versions.
+
+The two versioned modules are `libxc/7.2.1-cpu-auto` and
+`libxc/7.2.1-cuda-auto`. They select the partition and reject a CPU model different
+from the qualified native build. CUDA clients must explicitly choose
+`XC_FLAGS_ON_HOST` or `XC_FLAGS_ON_DEVICE` with matching buffers. Applications
+without this initialization should use the CPU module.
+
+After administrator installation, rerun `verify.sh` on allocated nodes against
+the public prefix and check module load/unload before announcing availability.
+Public installation is a separate step; this recipe never logs in as saiuser01.
