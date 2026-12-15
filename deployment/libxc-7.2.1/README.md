@@ -130,9 +130,9 @@ python3 deployment/libxc-7.2.1/prepare.py \
 
 Include only fully accepted builds. To apply the owner's approved M80 reuse,
 include the accepted M40 run and pass `--reuse-m80`. The manifest then records
-`partition_aliases: {"8A100M80": "8A100M40"}` separately from the tested entries.
-Both modules select the M40 installation on M80 and retain the exact CPU-model
-guard. This does not claim an independent M80 build or Libxc test. Historical
+`partition_links: {"8A100M80": "8A100M40"}` separately from the tested entries.
+The installer creates the relative directory symlink `8A100M80 -> 8A100M40`.
+Modules use the partition name directly and retain the exact CPU-model guard. This does not claim an independent M80 build or Libxc test. Historical
 job 3618932 recorded the same Threadripper PRO 5975WX CPU as the M40 build.
 
 The bundle contains `release.json`,
@@ -163,3 +163,5 @@ the public prefix and check module load/unload before announcing availability.
 Public installation is a separate step; this recipe never logs in as saiuser01.
 
 For a fresh GPU build with additional compiler resources, pass `--gpus 2 --jobs 6` to `build.py submit`. SAI assigns 12 CPU cores and 92 GiB for this two-GPU allocation; the compiler limit remains bounded to control memory use. Use `--exclude <node>` for a known unhealthy node. Do not resume a filesystem with corruption: preserve its evidence and submit a fresh run from the pinned archive.
+
+The export selects only cpu-gnu13 on DSPRHBM and only cuda-gnu13 on GPU partitions. Both Fortran interfaces remain in each selected backend. The original SIFs retain the reference CPU build, but it is not installed on GPU partitions. For private CUDA-only acceptance, verify.sh accepts an optional fifth argument pointing to an already qualified CPU reference prefix; that reference is test-only.

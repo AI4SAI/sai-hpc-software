@@ -29,13 +29,15 @@ local function check(file, partition, model, action, expect_error, expected_root
     end
 end
 
-for index, backend in ipairs({"cpu", "cuda"}) do
-    local root = "/opt/devtools/libxc/7.2.1/8A100M40/" .. backend .. "-gnu13"
-    check(arg[index], "8A100M80", "CPU-A", "load", nil, root)
-    check(arg[index], "8A100M40", "CPU-A", "load", nil, root)
-    check(arg[index], "8A100M80", "CPU-B", "load", "CPU differs")
-    check(arg[index], "UNKNOWN", "CPU-A", "load", "supported Slurm partition")
-    check(arg[index], nil, "CPU-A", "load", "supported Slurm partition")
-    check(arg[index], "8A100M80", "CPU-B", "unload", nil, root)
-end
-print("PASS: CPU/CUDA alias routing, mismatch refusal and unload (12 cases)")
+local root = "/opt/devtools/libxc/7.2.1/"
+check(arg[1], "DSPRHBM", "CPU-A", "load", nil, root .. "DSPRHBM/cpu-gnu13")
+check(arg[1], "8A100M40", "CPU-A", "load", "supported Slurm partition")
+check(arg[1], "8A100M80", "CPU-A", "load", "supported Slurm partition")
+check(arg[2], "DSPRHBM", "CPU-A", "load", "supported Slurm partition")
+check(arg[2], "8A100M40", "CPU-A", "load", nil, root .. "8A100M40/cuda-gnu13")
+check(arg[2], "8A100M80", "CPU-A", "load", nil, root .. "8A100M80/cuda-gnu13")
+check(arg[2], "8A100M80", "CPU-B", "load", "CPU differs")
+check(arg[2], "UNKNOWN", "CPU-A", "load", "supported Slurm partition")
+check(arg[2], nil, "CPU-A", "load", "supported Slurm partition")
+check(arg[2], "8A100M80", "CPU-B", "unload", nil, root .. "8A100M80/cuda-gnu13")
+print("PASS: backend selection, direct M80 path, CPU guard and unload (10 cases)")

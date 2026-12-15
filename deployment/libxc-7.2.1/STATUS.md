@@ -1,3 +1,7 @@
+# Revision in qualification
+
+The owner requested DSPRHBM CPU-only installation, GPU CUDA-only installation, and a relative M80 -> M40 directory symlink instead of module aliasing. Original binaries remain unchanged. The revised private installation is not yet qualified. The prior accepted delivery is recorded below.
+
 # Libxc 7.2.1 preinstallation qualification — 2026-12-15
 
 Five partitions completed actual builds, SIF/native export and private administrator installation qualification. At the owner's request, 8A100M80 reuses 8A100M40 artifacts without an independent Libxc build or scientific test. No public installation was written and saiuser01 was not used.

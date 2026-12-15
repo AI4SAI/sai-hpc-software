@@ -102,8 +102,8 @@ python3 deployment/libxc-7.2.1/prepare.py \
 ```
 
 只加入已完整验收的构建。按主人批准复用 M40 时，加入已验收的 M40 作业并传入
-`--reuse-m80`。清单用独立的 `partition_aliases: {"8A100M80": "8A100M40"}`
-记录复用，与实测条目分开。CPU/CUDA 模块均在 M80 选择 M40 安装路径，保留严格的
+`--reuse-m80`。清单用独立的 `partition_links: {"8A100M80": "8A100M40"}`
+记录复用，与实测条目分开。安装器创建相对目录软链接 `8A100M80 -> 8A100M40`；module 直接使用分区名，保留严格的
 CPU 型号检查；不声称 M80 独立编译或通过 Libxc 验收。历史作业 3618932 记录的
 Threadripper PRO 5975WX 与 M40 构建 CPU 相同。
 
@@ -130,3 +130,5 @@ CUDA 消费者须显式选择 `XC_FLAGS_ON_HOST` 或 `XC_FLAGS_ON_DEVICE`，使�
 公共安装是独立步骤，本配方不会登录 saiuser01。
 
 需要增加编译资源时，向 `build.py submit` 传入 `--gpus 2 --jobs 6`，创建全新 GPU 构建。SAI 两卡分配对应 12 核 CPU 和 92 GiB，编译并行数受内存预算限制。可用 `--exclude <node>` 排除已知异常节点。若文件系统损坏，保留诊断证据，从固定校验和的源码压缩包开始新作业，不复用损坏缓存。
+
+导出时 DSPRHBM 只选择 cpu-gnu13，GPU 分区只选择 cuda-gnu13，各自保留两种 Fortran 接口。原 SIF 内保留参考 CPU 构建，但不安装到 GPU 分区。私有 CUDA-only 验收时，verify.sh 的可选第五参数可指定已验收 CPU 参考库路径，仅用于测试对照。

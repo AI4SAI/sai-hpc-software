@@ -28,14 +28,46 @@ resume_cache=load('libxc_resume_cache','resume_cache.py')
 
 
 class LibxcSifTests(unittest.TestCase):
+    def test_cuda_only_export_and_relative_partition_link_are_idempotent(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)/'trial'
+            source=Path(temp)/'source'
+            (source/'cuda-gnu13/lib').mkdir(parents=True)
+            (source/'cuda-gnu13/lib/libxc.so').write_text('accepted CUDA library')
+            entry={'partition':'8A100M40','prefix':'/opt/devtools/libxc/7.2.1/8A100M40',
+                   'backends':['cuda'],'cpu_model':'CPU-A','image':'/image.sif',
+                   'sha256':'digest','payload':inventory.inventory(source)}
+            release={'status':'accepted','version':'7.2.1','entries':[entry],
+                     'partition_links':{'8A100M80':'8A100M40'}}
+            def unpack(argv,check):
+                self.assertEqual(argv[-1],entry['prefix'].lstrip('/')+'/cuda-gnu13')
+                output=Path(argv[argv.index('-d')+1])/entry['prefix'].lstrip('/')
+                import shutil
+                shutil.copytree(source,output)
+            with patch.object(export,'checksum',return_value='digest'), \
+                 patch.object(export.subprocess,'check_output',return_value='1|x|x|123-456|FS (Squashfs/*System/amd64)'), \
+                 patch.object(export.subprocess,'run',side_effect=unpack) as run:
+                export.export_release(release,root)
+                export.export_release(release,root)
+                self.assertEqual(run.call_count,1)
+                base=root/'opt/devtools/libxc/7.2.1'
+                self.assertFalse((base/'8A100M40/cpu-gnu13').exists())
+                self.assertEqual((base/'8A100M80').readlink(),Path('8A100M40'))
+                self.assertEqual((base/'8A100M80/cuda-gnu13/lib/libxc.so').read_text(),'accepted CUDA library')
+                (base/'8A100M80').unlink()
+                (base/'8A100M80').symlink_to('../wrong')
+                with self.assertRaisesRegex(ValueError,'different existing partition link'):
+                    export.export_release(release,root)
+                self.assertEqual((base/'8A100M80').readlink(),Path('../wrong'))
+
     def test_partition_reuse_requires_qualified_source_and_no_duplicate_build(self):
         aliases={'8A100M80':'8A100M40'}
         for entries in [[],[{'partition':'8A100M40'},{'partition':'8A100M80'}]]:
             with self.assertRaisesRegex(ValueError,'invalid partition reuse'):
-                export.check_aliases(entries,aliases)
-        export.check_aliases([{'partition':'8A100M40'}],aliases)
+                export.check_links(entries,aliases)
+        export.check_links([{'partition':'8A100M40'}],aliases)
         with self.assertRaisesRegex(ValueError,'invalid partition reuse'):
-            export.check_aliases([{'partition':'4V100'}],{'8A100M80':'4V100'})
+            export.check_links([{'partition':'4V100'}],{'8A100M80':'4V100'})
 
     def test_two_gpu_build_requests_matching_cpu_and_compiler_resources(self):
         with tempfile.TemporaryDirectory() as temp:

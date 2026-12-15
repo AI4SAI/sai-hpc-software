@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 from build import LOCK, PACKAGE, CONTROL, checksum, write
-from export import check_aliases
+from export import check_links
 
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--run',type=Path,action='append',required=True)
@@ -32,14 +32,17 @@ for run in args.run:
         raise ValueError('SIF changed')
     cpu=json.loads((run/'results/cpu.json').read_text())
     model=next(x['data'] for x in cpu['lscpu'] if x['field']=='Model name:')
-    entries.append({'partition':request['partition'],'prefix':request['prefix'],
+    backends=['cpu'] if request['partition']=='DSPRHBM' else ['cuda']
+    payload=json.loads((run/'results/payload.json').read_text())
+    payload=[row for row in payload if row['path'].split('/')[0] in {b+'-gnu13' for b in backends}]
+    entries.append({'partition':request['partition'],'prefix':request['prefix'],'backends':backends,
         'cpu_model':model,'image':completed['image'],'sha256':completed['image_sha256'],
         'job':completed['job'],'recipe_sha256':request['recipe_sha256'],
-        'payload':json.loads((run/'results/payload.json').read_text())})
+        'payload':payload})
 if len({e['partition'] for e in entries})!=len(entries):
     raise ValueError('duplicate partitions')
 aliases={'8A100M80':'8A100M40'} if args.reuse_m80 else {}
-check_aliases(entries,aliases)
+check_links(entries,aliases)
 args.output.mkdir(parents=True,exist_ok=False)
 for name in ['export.py','inventory.py','README.md','README.zh.md','lock.json',
              'STATUS.md','STATUS.zh.md','verify.sh','check_grid.py','CMakeLists.txt',
@@ -47,8 +50,8 @@ for name in ['export.py','inventory.py','README.md','README.zh.md','lock.json',
              'diagnose_ofr2.py','diagnose_interfaces.sh']:
     shutil.copy2(PACKAGE/name,args.output/name)
 write(args.output/'release.json',{'version':'7.2.1','status':'accepted','entries':entries,
-      'partition_aliases':aliases,
-      'reuse_note':('M80 reuses M40 with the same CPU-model guard; no independent M80 Libxc qualification.'
+      'partition_links':aliases,
+      'reuse_note':('M80 is a relative directory symlink to M40; no independent M80 Libxc qualification.'
                    if aliases else None),
       'installation':'manual administrator export; public /opt not installed by qualification'})
 for run in args.run:

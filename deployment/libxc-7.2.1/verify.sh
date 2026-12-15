@@ -4,6 +4,7 @@ prefix=${1:?installed partition prefix}
 out=${2:?result directory}
 scratch=${3:?private build directory}
 python=${4:?test interpreter}
+cpu_reference=${5:-}
 recipe=$(cd -- "$(dirname -- "$0")" && pwd)
 mkdir -p "$out" "$scratch"
 export PATH=/opt/devtools/gcc/13.3.0/bin:/opt/devtools/nvidia/cuda-12.4.1/bin:/usr/bin:/bin
@@ -17,6 +18,10 @@ mkdir -p "$scratch/nvhpc-config"
 export NVLOCALRC="$scratch/nvhpc-config/localrc"
 for backend in cpu cuda; do
   installed=$prefix/$backend-gnu13
+  if [[ "$backend" == cpu && ! -d "$installed" && -n "$cpu_reference" ]]; then
+    installed=$cpu_reference
+    printf '%s\n' "$installed" > "$out/external-cpu-reference.txt"
+  fi
   [[ -d "$installed" ]] || { [[ "$backend" == cuda && "${prefix##*/}" == DSPRHBM ]] && continue; exit 1; }
   export PYTHONPATH="$installed/share/sai"
   export LD_LIBRARY_PATH="$installed/lib:/opt/devtools/gcc/13.3.0/lib64:/opt/devtools/nvidia/cuda-12.4.1/lib64:/.singularity.d/libs"
