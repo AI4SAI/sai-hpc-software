@@ -73,6 +73,19 @@ Passing these checks does not establish ABACUS end-to-end acceptance, multi-GPU
 performance, or correctness for every possible scientific input. Failed phases
 and their overlays are retained. A failed test blocks release preparation.
 
+If an image was created but its runtime qualification failed, fix the verifier
+in a new frozen checkout and reuse the checksummed image. Inside a Slurm
+allocation with the same partition and native CPU model, run:
+
+```bash
+python3 deployment/libxc-7.2.1/build.py qualify /absolute/original-run
+```
+
+This requires completed build acceptance and a terminated original job. It reruns
+both SIF and exported-native checks, preserves earlier failures, and records the
+new recipe hashes and qualification job. NVHPC configuration is generated in
+private scratch and selected with `NVLOCALRC`, so no writable home is required.
+
 ## Administrator delivery
 
 After the jobs finish successfully:
@@ -101,7 +114,7 @@ by the administrator script; it uses SIF metadata and `unsquashfs`, verifies fil
 hashes and relative links, refuses different existing contents, and publishes
 modules last. It does not change defaults or remove older Libxc versions.
 
-The two versioned modules are `libxc/7.2.1-cpu-auto` and
+Versioned modules are `libxc/7.2.1-cpu-auto` and, when GPU partitions are accepted,
 `libxc/7.2.1-cuda-auto`. They select the partition and reject a CPU model different
 from the qualified native build. CUDA clients must explicitly choose
 `XC_FLAGS_ON_HOST` or `XC_FLAGS_ON_DEVICE` with matching buffers. Applications

@@ -26,6 +26,28 @@ inventory=load('libxc_sif_inventory','inventory.py')
 
 
 class LibxcSifTests(unittest.TestCase):
+    def test_requalification_refuses_failed_build_acceptance(self):
+        with tempfile.TemporaryDirectory() as temp:
+            run=Path(temp)
+            (run/'results/build-accept').mkdir(parents=True)
+            (run/'results/build-accept/PASS').write_text('FAIL')
+            with patch.object(build,'checksum',return_value='digest'), patch.object(build,'execute') as execute:
+                with self.assertRaisesRegex(ValueError,'build acceptance missing'):
+                    build.qualify_image(run,{},Path('/unused.sif'),'digest')
+                execute.assert_not_called()
+
+    def test_requalification_refuses_different_native_cpu(self):
+        with tempfile.TemporaryDirectory() as temp:
+            run=Path(temp)
+            (run/'results/build-accept').mkdir(parents=True)
+            (run/'results/build-accept/PASS').write_text('PASS')
+            (run/'results/cpu.json').write_text(json.dumps({'lscpu':[{'field':'Model name:','data':'CPU-A'}]}))
+            live=json.dumps({'lscpu':[{'field':'Model name:','data':'CPU-B'}]})
+            with patch.object(build,'checksum',return_value='digest'), patch.object(build.subprocess,'check_output',return_value=live), patch.object(build,'execute') as execute:
+                with self.assertRaisesRegex(ValueError,'CPU differs'):
+                    build.qualify_image(run,{},Path('/unused.sif'),'digest')
+                execute.assert_not_called()
+
     def test_final_prefix_is_not_hidden_by_host_devtools(self):
         run=Path('/org/org-open-sai/proj-sai-hpc-software/runs/libxc-test')
         request={'input':'/tmp/libxc-input','test_env':'/tmp/libxc-testenv','partition':'16V100'}

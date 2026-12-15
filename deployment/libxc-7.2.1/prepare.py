@@ -18,9 +18,10 @@ for run in args.run:
     if (completed['accepted'] is not True or request['lock']!=LOCK
             or completed['routes']!=['overlay-build','sif','exported-native']):
         raise ValueError('unqualified SIF: '+str(run))
-    for phase in ['build-accept','sif-accept','native-accept']:
-        if (run/'results'/phase/'PASS').read_text().strip()!='PASS':
-            raise ValueError('missing acceptance: '+phase)
+    acceptance=run/'results'/completed.get('acceptance_results','')
+    for phase in [run/'results/build-accept',acceptance/'sif-accept',acceptance/'native-accept']:
+        if (phase/'PASS').read_text().strip()!='PASS':
+            raise ValueError('missing acceptance: '+str(phase))
     state=subprocess.check_output(['sacct','-X','-j',completed['job'],'-nP','--format=JobID,State,ExitCode'],text=True).strip()
     if state!=completed['job']+'|COMPLETED|0:0':
         raise ValueError('Slurm job not successfully completed: '+state)

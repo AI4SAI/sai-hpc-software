@@ -120,12 +120,12 @@ def extract(image, digest, prefix, destination):
     return destination/prefix.lstrip('/')
 
 
-def run_build(run):
+def setup_run(run, *, require_original_recipe=True):
     run = run.resolve(strict=True)
     if run.parent != PROJECT/'runs' or run.stat().st_uid != os.getuid():
         raise ValueError('unexpected run directory')
     request = json.loads((run/'input/request.json').read_text())
-    if request['recipe_files'] != recipe_files() or request['lock'] != LOCK:
+    if request['lock'] != LOCK or (require_original_recipe and request['recipe_files'] != recipe_files()):
         raise ValueError('recipe changed after submission; use a frozen snapshot')
     if request['partition'] != os.environ.get('SLURM_JOB_PARTITION'):
         raise ValueError('wrong compute partition')
@@ -137,6 +137,55 @@ def run_build(run):
         os.environ[key]=value
     if request['partition']!='DSPRHBM':
         os.environ['APPTAINERENV_CUDA_VISIBLE_DEVICES']=os.environ['CUDA_VISIBLE_DEVICES']
+    return run, request
+
+
+def qualify_image(run, request, image, digest):
+    if checksum(image)!=digest:
+        raise ValueError('SIF changed before qualification')
+    if (run/'results/build-accept/PASS').read_text().strip()!='PASS':
+        raise ValueError('build acceptance missing')
+    cpu=json.loads(subprocess.check_output(['lscpu','-J'],text=True))
+    built_cpu=json.loads((run/'results/cpu.json').read_text())
+    model=lambda info: next(x['data'] for x in info['lscpu'] if x['field']=='Model name:')
+    if model(cpu)!=model(built_cpu):
+        raise ValueError('qualification CPU differs from native build')
+    files=recipe_files()
+    phase='qualification-'+os.environ['SLURM_JOB_ID']
+    results=run/'results'/phase
+    results.mkdir(exist_ok=False)
+    execute(container(run,request,['bash','/recipe/verify.sh',request['prefix'],
+                     '/results/'+phase+'/sif-accept','/runtime/'+phase,'/test-env/bin/python3'],
+                     image=image,runtime=True))
+    exported=extract(image,digest,request['prefix'],run/('exported-'+phase))
+    expected=json.loads((run/'results/payload.json').read_text())
+    if inventory(exported)!=expected:
+        raise ValueError('exported content differs from the compiled installation')
+    execute(['bash',PACKAGE/'verify.sh',exported,results/'native-accept',run/('native-'+phase),
+             Path(request['test_env'])/'bin/python3'])
+    if recipe_files()!=files:
+        raise ValueError('qualification recipe changed during execution')
+    write(run/'results/completed.json',{'accepted':True,'request':request,
+          'image':str(image),'image_sha256':digest,'job':os.environ['SLURM_JOB_ID'],
+          'build_job':(run/'job.id').read_text().strip(),
+          'acceptance_results':phase,'qualification_recipe':files,
+          'node':os.uname().nodename,'routes':['overlay-build','sif','exported-native']})
+
+
+def qualify_existing(run):
+    run,request=setup_run(run,require_original_recipe=False)
+    job=(run/'job.id').read_text().strip()
+    state=subprocess.check_output(['sacct','-X','-j',job,'-nP','--format=State'],text=True).strip()
+    if state not in {'COMPLETED','FAILED','TIMEOUT','OUT_OF_MEMORY'}:
+        raise ValueError('original build must have terminated: '+state)
+    artifact=json.loads((run/'results/artifact.json').read_text())
+    if artifact['prefix']!=request['prefix']:
+        raise ValueError('artifact prefix mismatch')
+    qualify_image(run,request,Path(artifact['path']),artifact['sha256'])
+
+
+def run_build(run):
+    run,request=setup_run(run)
     overlay=run/'work.ext3'
     execute([APPTAINER,'overlay','create','--fakeroot','--sparse','--size','12288',overlay])
     execute(container(run,request,['bash','/recipe/entry.sh','build'],overlay=overlay))
@@ -150,17 +199,7 @@ def run_build(run):
     image.chmod(0o444)
     digest=checksum(image)
     write(run/'results/artifact.json',{'path':str(image),'sha256':digest,'prefix':request['prefix']})
-    execute(container(run,request,['bash','/recipe/verify.sh',request['prefix'],'/results/sif-accept',
-                     '/runtime/sif-consumers','/test-env/bin/python3'],image=image,runtime=True))
-    exported=extract(image,digest,request['prefix'],run/'exported')
-    expected=json.loads((run/'results/payload.json').read_text())
-    if inventory(exported)!=expected:
-        raise ValueError('exported content differs from the compiled installation')
-    execute(['bash',PACKAGE/'verify.sh',exported,run/'results/native-accept',run/'native-consumers',
-             Path(request['test_env'])/'bin/python3'])
-    write(run/'results/completed.json',{'accepted':True,'request':request,
-          'image':str(image),'image_sha256':digest,'job':os.environ['SLURM_JOB_ID'],
-          'node':os.uname().nodename,'routes':['overlay-build','sif','exported-native']})
+    qualify_image(run,request,image,digest)
     # Keep the overlay and every failed phase for reproducibility and diagnosis.
 
 
@@ -173,5 +212,8 @@ if __name__=='__main__':
     submit_parser.add_argument('--input',type=Path,required=True)
     submit_parser.add_argument('--test-env',type=Path,required=True)
     sub.add_parser('run').add_argument('run',type=Path)
+    sub.add_parser('qualify',help='retest an already built SIF inside a matching Slurm allocation').add_argument('run',type=Path)
     args=parser.parse_args()
-    submit(args) if args.action=='submit' else run_build(args.run)
+    if args.action=='submit': submit(args)
+    elif args.action=='qualify': qualify_existing(args.run)
+    else: run_build(args.run)

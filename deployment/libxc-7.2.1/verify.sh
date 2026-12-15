@@ -9,6 +9,12 @@ mkdir -p "$out" "$scratch"
 export PATH=/opt/devtools/gcc/13.3.0/bin:/opt/devtools/nvidia/cuda-12.4.1/bin:/usr/bin:/bin
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
 export CUDA_PATH=/opt/devtools/nvidia/cuda-12.4.1 CUPY_CACHE_DIR="$scratch/cupy-cache" TMPDIR="$scratch"
+nvbin=/opt/devtools/nvidia/hpc_sdk/Linux_x86_64/26.3/compilers/bin
+mkdir -p "$scratch/nvhpc-config"
+"$nvbin/makelocalrc" -x -d "$scratch/nvhpc-config" -no-cuda \
+  -gcc /opt/devtools/gcc/13.3.0/bin/gcc -gpp /opt/devtools/gcc/13.3.0/bin/g++ \
+  -g77 /opt/devtools/gcc/13.3.0/bin/gfortran > "$out/nvhpc-config.log" 2>&1
+export NVLOCALRC="$scratch/nvhpc-config/localrc"
 for backend in cpu cuda; do
   installed=$prefix/$backend-gnu13
   [[ -d "$installed" ]] || { [[ "$backend" == cuda && "${prefix##*/}" == DSPRHBM ]] && continue; exit 1; }

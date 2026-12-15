@@ -57,6 +57,16 @@ CUDA 路径使用真实设备数组；Fortran GPU 测试检查显存分配、复
 这不代表 ABACUS 端到端验收、多 GPU 性能或所有科学输入均已验证。失败阶段与 overlay 保留，
 测试失败阻止生成发布清单。
 
+若已生成镜像、但运行验收失败，可以在新的冻结工作区修正验收器，复用校验和相同的镜像。
+在相同分区和原生 CPU 型号的 Slurm 分配中执行：
+
+```bash
+python3 deployment/libxc-7.2.1/build.py qualify /absolute/original-run
+```
+
+要求构建阶段验收已通过、原作业已结束；重新运行 SIF 和导出原生验收，保留早先失败，记录
+新配方哈希和验收作业号。NVHPC 配置在私有临时目录生成，通过 `NVLOCALRC` 选择，无须可写家目录。
+
 ## 管理员交付
 
 实际作业成功结束后生成交付目录，例如：
@@ -82,7 +92,8 @@ python3 export.py --install       # 手动复制到 /opt，最后安装版本模
 管理员脚本不执行镜像中的程序，只读 SIF 元数据并使用 `unsquashfs`，核对文件哈希和相对链接，
 拒绝覆盖不同内容，最后写模块。不改默认模块，也不删除旧版。
 
-模块为 `libxc/7.2.1-cpu-auto`、`libxc/7.2.1-cuda-auto`，按分区选择并拒绝不同于验收机器的 CPU 型号。
+版本模块为 `libxc/7.2.1-cpu-auto`，GPU 分区验收通过后才加入 `libxc/7.2.1-cuda-auto`。
+模块按分区选择并拒绝不同于验收机器的 CPU 型号。
 CUDA 消费者须显式选择 `XC_FLAGS_ON_HOST` 或 `XC_FLAGS_ON_DEVICE`，使用匹配地址。
 未适配初始化接口的程序应使用 CPU 模块。
 
