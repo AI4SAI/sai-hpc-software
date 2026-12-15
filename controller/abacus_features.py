@@ -27,6 +27,17 @@ def elpa_root(target):
     return "/opt/devtools/elpa/elpa-2026.02.001-2603-gnu-" + variants[target]
 
 
+def libxc_root(target):
+    partitions = {"dsprhbm": "DSPRHBM", "4v100-avx512": "4V100",
+                  "16v100-avx2": "16V100", "8v100v0-avx512": "8V100V0"}
+    backend = "cpu" if target == "dsprhbm" else "cuda"
+    return f"/opt/devtools/libxc/7.2.1/{partitions[target]}/{backend}-gnu13"
+
+
+def libxc_module(target):
+    return "libxc/7.2.1-" + ("cpu" if target == "dsprhbm" else "cuda") + "-auto"
+
+
 def check_features(info, cache, dependencies, target, prefix, lock):
     """The observed union baseline is mandatory; missing optional libs are errors."""
     gpu = target != "dsprhbm"
@@ -43,11 +54,16 @@ def check_features(info, cache, dependencies, target, prefix, lock):
     missing = [label for label in labels
                if not re.search(rf"^{re.escape(label)}:\s+yes\b", info, re.MULTILINE)]
     missing += [name for name in options if config.get(name, "").upper() not in ("ON", "1", "TRUE", "YES")]
+    if gpu and config.get("ENABLE_LIBXC_CUDA", "").upper() != "ON":
+        missing.append("ENABLE_LIBXC_CUDA")
+    if config.get("Libxc_DIR") != libxc_root(target) + "/lib/cmake/Libxc":
+        missing.append("Libxc_DIR must select the qualified public Libxc 7.2.1")
     if not gpu and config.get("USE_CUDA", "").upper() not in ("OFF", "0", "FALSE", "NO"):
         missing.append("CPU target must disable USE_CUDA")
     if "not found" in dependencies:
         missing.append("unresolved dynamic library")
     expected_libraries = {
+        "libxc.so": libxc_root(target) + "/lib/",
         "libelpa": elpa_root(target) + "/lib/",
         "libtorch_cpu.so": str(prefix / "dependencies/libtorch/lib") + "/",
         ("libnep_cpu.so" if config.get("NEP_CPU_DIR") or
@@ -155,7 +171,7 @@ def verify(prefix, target, lock):
 
 MODULE_ROOT = Path("/opt/modules/modulefiles/devtools")
 MODULES = ["openmpi/5.0.10-nvhpc26.3-gnu-cuda12-auto", "fftw/3.3.10",
-           "libxc/7.0.0-auto", "saiblas/2603-gnu-auto", "elpa/2026.02.001-2603-gnu-auto",
+           "saiblas/2603-gnu-auto", "elpa/2026.02.001-2603-gnu-auto",
            "cuda/12.9.1"]
 SDK = "/opt/devtools/nvidia/hpc_sdk/Linux_x86_64/26.3"
 NCCL = "/opt/devtools/nvidia/nccl_2.29.3_cuda12.9_sai_v2.29.3-1-sai.2"
@@ -166,7 +182,7 @@ def expected_roots(identity):
     return {"MPI_HOME": f"/opt/devtools/openmpi/openmpi-5.0.10-nvhpc263-gnu-cuda12-{isa}",
             "OPAL_PREFIX": f"/opt/devtools/openmpi/openmpi-5.0.10-nvhpc263-gnu-cuda12-{isa}",
             "OPENBLAS_ROOT": f"/opt/devtools/saiblas/2603-gnu-{isa}",
-            "LIBXC_ROOT": f"/opt/devtools/libxc/libxc-7.0.0-{isa}",
+            "LIBXC_ROOT": libxc_root(identity["target"]),
             "FFTW_ROOT": "/opt/devtools/fftw/fftw-3.3.10",
             "ELPA_ROOT": elpa_root(identity["target"]),
             "CUDA_HOME": "/opt/devtools/nvidia/cuda-12.9.1",
@@ -183,7 +199,7 @@ def make_entry(identity, environment, loaded_modules, ldd, lock=None):
     for key, expected in roots.items():
         if environment.get(key) != expected:
             raise ValueError(f"native dependency {key} does not match this partition: {environment.get(key)}")
-    modules = MODULES + (["gcc/13.3.0"] if identity["target"] == "dsprhbm" else ["nvmplibs/26.7-tmp"])
+    modules = MODULES + [libxc_module(identity["target"])] + (["gcc/13.3.0"] if identity["target"] == "dsprhbm" else ["nvmplibs/26.7-tmp"])
     if not set(modules + ["nvhpc/26.3-gnu-cuda12-tuned"]) <= set(loaded_modules):
         raise ValueError("native dependencies were not actually loaded during this build")
     external = sorted(set(roots.values()) | {str(MODULE_ROOT)})
@@ -191,6 +207,8 @@ def make_entry(identity, environment, loaded_modules, ldd, lock=None):
                  ["/opt/devtools/nvidia/mp_libs"])
     external_ml = ml_roots(lock or {})
     external += external_ml
+    external += ["/opt/devtools/gcc/13.3.0", "/opt/devtools/nvidia/cuda-12.4.1"]
+    external = sorted(set(external))
     if "not found" in ldd:
         raise ValueError("native metadata cannot record unresolved runtime libraries")
     resolved = re.findall(r"=>\s+(/\S+)", ldd)
@@ -234,9 +252,11 @@ def generate(prefix):
     lock = json.loads((metadata / 'dependency-lock.json').read_text())
     entry = make_entry(identity, os.environ, loaded, ldd, lock)
     module_files = entry["runtime"]["modules"] + ["nvhpc/26.3-gnu-cuda12-tuned"]
-    module_hashes = {name: checksum(MODULE_ROOT / name) for name in module_files}
+    module_hashes = {name: checksum(MODULE_ROOT / (name + ".lua" if name.startswith("libxc/7.2.1-") else name))
+                     for name in module_files}
     evidence = dict(identity=identity, modulefile_sha256=module_hashes,
                     resolved_roots=expected_roots(identity), ldd=ldd,
+                    libxc_library_sha256=checksum(Path(libxc_root(identity["target"])) / "lib/libxc.so"),
                     dependency_lock_sha256=checksum(metadata / "dependency-lock.json"),
                     auto_module_status="site files checked; exact ISA roots verified during build; native Lmod load/unload on allocation pending",
                     performance_status="native scientific and same-resource performance acceptance pending")

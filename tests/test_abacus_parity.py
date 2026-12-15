@@ -60,7 +60,9 @@ class ParityTests(unittest.TestCase):
                                self.lock["required_options"] + self.lock["required_gpu_options"])
         self.info += '\nRapidJSON Support: yes (v1.1.0)'
         self.cache += '\nENABLE_RAPIDJSON:BOOL=ON'
+        self.cache += '\nENABLE_LIBXC_CUDA:BOOL=ON\nLibxc_DIR:PATH=' + features.libxc_root("4v100-avx512") + '/lib/cmake/Libxc'
         self.ldd = "\n".join([
+            "libxc.so.15 => " + features.libxc_root("4v100-avx512") + "/lib/libxc.so.15",
             "libelpa_openmp.so.19 => /opt/devtools/elpa/elpa-2026.02.001-2603-gnu-avx512/nvidia/lib/libelpa_openmp.so.19",
             f"libtorch_cpu.so => {self.prefix}/dependencies/libtorch/lib/libtorch_cpu.so",
             f"libnep.so => {self.prefix}/dependencies/nep/lib/libnep.so",
@@ -269,7 +271,8 @@ class ParityTests(unittest.TestCase):
 
     def test_cpu_retains_full_cpu_features_without_requiring_gpu_support(self):
         cache = "\n".join(f"{key}:BOOL=ON" for key in self.lock["required_options"]) + "\nUSE_CUDA:BOOL=OFF\nENABLE_RAPIDJSON:BOOL=ON"
-        ldd = self.ldd.replace("gnu-avx512/nvidia", "gnu-avx512/cpu")
+        cache += '\nLibxc_DIR:PATH=' + features.libxc_root("dsprhbm") + '/lib/cmake/Libxc'
+        ldd = self.ldd.replace("gnu-avx512/nvidia", "gnu-avx512/cpu").replace(features.libxc_root("4v100-avx512"), features.libxc_root("dsprhbm"))
         self.check(cache=cache, target="dsprhbm", ldd=ldd)
         with self.assertRaises(ValueError):
             self.check(cache=cache.replace("USE_CUDA:BOOL=OFF", "USE_CUDA:BOOL=ON"), target="dsprhbm", ldd=ldd)
@@ -279,11 +282,21 @@ class ParityTests(unittest.TestCase):
                                 ("8v100v0-avx512", "avx2")):
             with self.subTest(target=target):
                 ldd = self.ldd.replace("gnu-avx512/nvidia", "gnu-" + variant + "/nvidia")
-                self.check(target=target, ldd=ldd)
+                ldd = ldd.replace(features.libxc_root("4v100-avx512"), features.libxc_root(target))
+                cache = self.cache.replace(features.libxc_root("4v100-avx512"), features.libxc_root(target))
+                self.check(target=target, ldd=ldd, cache=cache)
                 for wrong in ("gnu/nvidia", "gnu-avx512/cpu",
                               "gnu-" + ("avx2" if variant == "avx512" else "avx512") + "/nvidia"):
                     with self.assertRaisesRegex(ValueError, "libelpa must resolve"):
-                        self.check(target=target, ldd=ldd.replace("gnu-" + variant + "/nvidia", wrong))
+                        self.check(target=target, cache=cache, ldd=ldd.replace("gnu-" + variant + "/nvidia", wrong))
+
+    def test_gpu_xc_cannot_silently_use_old_or_wrong_partition_libxc(self):
+        with self.assertRaisesRegex(ValueError, "ENABLE_LIBXC_CUDA"):
+            self.check(cache=self.cache.replace("ENABLE_LIBXC_CUDA:BOOL=ON", "ENABLE_LIBXC_CUDA:BOOL=OFF"))
+        with self.assertRaisesRegex(ValueError, "Libxc_DIR"):
+            self.check(cache=self.cache.replace(features.libxc_root("4v100-avx512"), "/old/libxc"))
+        with self.assertRaisesRegex(ValueError, "libxc.so must resolve"):
+            self.check(ldd=self.ldd.replace(features.libxc_root("4v100-avx512"), features.libxc_root("16v100-avx2")))
 
     def test_system_elpa_and_packaged_optional_libraries_are_not_interchangeable(self):
         for previous, wrong in (("elpa-2026.02.001", "elpa-2025.06.001"),

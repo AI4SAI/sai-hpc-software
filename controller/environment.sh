@@ -12,7 +12,16 @@ source /etc/profile.d/lmod.sh
 module purge
 module use /opt/modules/modulefiles/devtools
 module load cmake/3.31.6 openmpi/5.0.10-nvhpc26.3-gnu-cuda12-auto
-module load fftw/3.3.10 libxc/7.0.0-auto saiblas/2603-gnu-auto
+module load fftw/3.3.10 saiblas/2603-gnu-auto
+if [[ "$software" == abacus ]]; then
+    if [[ "$target" == dsprhbm ]]; then
+        module load libxc/7.2.1-cpu-auto
+    else
+        module load libxc/7.2.1-cuda-auto
+    fi
+else
+    module load libxc/7.0.0-auto
+fi
 if [[ "$software" != cp2k ]]; then
 module --ignore_cache load elpa/2026.02.001-2603-gnu-auto
 case "$target" in

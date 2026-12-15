@@ -21,7 +21,7 @@ class NativeLayoutTests(unittest.TestCase):
                 identity = make_identity("abacus", "development", "develop", "a" * 40,
                                          "develop-2026-09-13", "b" * 64, target)
                 environment = features.expected_roots(identity)
-                modules = features.MODULES + ["nvhpc/26.3-gnu-cuda12-tuned",
+                modules = features.MODULES + [features.libxc_module(target), "nvhpc/26.3-gnu-cuda12-tuned",
                                               "gcc/13.3.0" if target == "dsprhbm" else "nvmplibs/26.7-tmp"]
                 ldd = "libmpi.so.40 => " + environment["MPI_HOME"] + "/lib/libmpi.so.40 (0x1234)"
                 entry = features.make_entry(identity, environment, modules, ldd)
@@ -49,7 +49,7 @@ class NativeLayoutTests(unittest.TestCase):
     def test_full_native_modules_keep_site_mpi_before_external_conda_libraries(self):
         identity = self.identity
         environment = features.expected_roots(identity)
-        modules = features.MODULES + ["nvhpc/26.3-gnu-cuda12-tuned", "nvmplibs/26.7-tmp"]
+        modules = features.MODULES + [features.libxc_module(identity["target"]), "nvhpc/26.3-gnu-cuda12-tuned", "nvmplibs/26.7-tmp"]
         ml_root = "/opt/apps/conda_env/deepmd-kit-3.1.2"
         ldd = "libmpi.so.40 => " + environment["MPI_HOME"] + "/lib/libmpi.so.40 (0x1234)"
         entry = features.make_entry(identity, environment, modules, ldd,
@@ -83,7 +83,7 @@ class NativeLayoutTests(unittest.TestCase):
             (self.metadata / name).write_text(json.dumps(value))
 
     def test_generate_filters_only_the_native_probe_environment(self):
-        modules = features.MODULES + ["nvhpc/26.3-gnu-cuda12-tuned", "nvmplibs/26.7-tmp"]
+        modules = features.MODULES + [features.libxc_module(self.identity["target"]), "nvhpc/26.3-gnu-cuda12-tuned", "nvmplibs/26.7-tmp"]
         metadata = self.prefix / "share/sai"
         text = {metadata / "release-identity.json": json.dumps(self.identity),
                 metadata / "dependency-lock.json": '{}',
