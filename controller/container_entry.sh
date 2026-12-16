@@ -9,6 +9,7 @@ op=$1; software=$2; sha=$3; version=$4; target=$5; delivery=${6:?canonical ident
 export PATH=/usr/bin:/bin TMPDIR=/workspace/tmp
 INSTALL_PREFIX=$(python3 /control/delivery_layout.py prefix "$delivery" "$software" "$sha" "$version" "$target")
 export INSTALL_PREFIX
+deployment=$(PYTHONPATH=/control python3 -c 'import json,sys; from release_contract import validate_identity; print(validate_identity(json.loads(sys.argv[1])).get("deployment", "default"))' "$delivery")
 metadata() {
     mkdir -p "$INSTALL_PREFIX/share/sai"
     printf '%s\n' "$sha" > "$INSTALL_PREFIX/share/sai/source-sha"
@@ -48,13 +49,13 @@ case "$op" in
     git -C /workspace/source -c core.hooksPath=/dev/null fetch --depth=1 --no-tags /input/repository "$sha"
     git -C /workspace/source -c core.hooksPath=/dev/null checkout --detach "$sha"
     test "$(git -C /workspace/source rev-parse HEAD)" = "$sha"
-    source /control/environment.sh "$target"
+    source /control/environment.sh "$target" abacus "$deployment"
     module -t list 2>&1
-    bash /control/abacus_build.sh "$target"
+    bash /control/abacus_build.sh "$target" "$deployment"
     metadata
     ;;
   metadata)
-    source /control/environment.sh "$target"
+    source /control/environment.sh "$target" abacus "$deployment"
     test -x "$INSTALL_PREFIX/bin/abacus"
     metadata
     ;;
