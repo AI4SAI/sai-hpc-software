@@ -1,0 +1,16 @@
+{
+  "version": "7.2.1",
+  "source_commit": "f5607cc42224b6bfcba61c04d938f4fbee918cc9",
+  "source_url": "https://gitlab.com/libxc/libxc/-/archive/7.2.1/libxc-7.2.1.tar.bz2",
+  "source_file": "libxc-7.2.1.tar.bz2",
+  "source_sha256": "fc85672f1bc617152075732e64590fc5120526d726a4aa9b6b8489a341783455",
+  "base_image": "/org/org-open-sai/proj-sai-hpc-software/containers/base/minimal-v1.sif",
+  "base_sha256": "9c33054b3cefc4fe75605d1624cfe23b218f302d2a14f69da2b7f47f6b7fe3ae",
+  "prefix": "/opt/devtools/libxc/7.2.1",
+  "gcc": "/opt/devtools/gcc/13.3.0",
+  "cuda": "/opt/devtools/nvidia/cuda-12.4.1",
+  "nvhpc": "/opt/devtools/nvidia/hpc_sdk/Linux_x86_64/26.3",
+  "cuda_architectures": "70-real;80-real",
+  "maxorder": 4,
+  "partitions": ["DSPRHBM", "16V100", "4V100", "8V100V0", "8A100M40", "8A100M80"]
+}
