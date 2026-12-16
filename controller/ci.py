@@ -388,7 +388,7 @@ def main():
         common = ["software_controller.py", "remote_controller.py", "source_cache.py", "module_publication.py",
                   "runtime_controller.py", "create_rootfs.sh", "release_contract.py", "resolve_source.py",
                   "delivery_layout.py", "input_archive_cache.py"]
-        recipe = (["container_entry.sh", "environment.sh", "abacus_build.sh",
+        recipe = (["container_entry.sh", "environment.sh", "abacus_build.sh", "abacus_libxc.sh",
                    "cp2k_image_driver.py", "managed_overlay.py", "cp2k_overlay_sync.py",
                    "gpu_feature_controller.py", "gpu_feature_runtime.sh",
                    "abacus_dependencies.py", "abacus_dependencies.sh",
