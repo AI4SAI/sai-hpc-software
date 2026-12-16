@@ -1,0 +1,16 @@
+#%Module1.0
+module-whatis "Lean/Lake 4.36.0 with fixed offline Mathlib 4.36.0; qualified on DSPRHBM"
+proc ModulesHelp {} {
+    puts stderr "Lean/Lake 4.36.0 and Mathlib 4.36.0. Load inside a DSPRHBM Slurm allocation.\nUse lean-mathlib-new DIRECTORY to create a writable offline Mathlib project, then lake build.\nLean and Lake thread counts must fit the allocated CPUs. No CUDA or MPI dependency."
+}
+if {[module-info mode help] || [module-info mode whatis]} {return}
+conflict lean
+if {[module-info mode load]} {
+    if {![info exists env(SLURM_JOB_ID)] || ![info exists env(SLURM_JOB_PARTITION)] || $env(SLURM_JOB_PARTITION) ne "DSPRHBM"} {
+        error "Load lean/4.36.0-dsprhbm inside a DSPRHBM allocation"
+    }
+}
+set prefix /opt/apps/lean/4.36.0/DSPRHBM
+if {![file executable $prefix/bin/lean]} {error "Missing Lean installation: $prefix"}
+prepend-path PATH $prefix/bin
+setenv LEAN_ROOT $prefix
