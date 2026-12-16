@@ -3,6 +3,11 @@
 set -eo pipefail
 target=${1:?target required}
 software=${2:-abacus}
+deployment=${3:-default}
+if [[ "$software" != abacus && "$deployment" != default ]]; then
+    echo 'ABACUS deployment selection is not valid for another software recipe' >&2
+    return 2
+fi
 set +u
 export PATH=/usr/bin:/bin
 export LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-} LD_PRELOAD=${LD_PRELOAD:-}
@@ -12,7 +17,15 @@ source /etc/profile.d/lmod.sh
 module purge
 module use /opt/modules/modulefiles/devtools
 module load cmake/3.31.6 openmpi/5.0.10-nvhpc26.3-gnu-cuda12-auto
-module load fftw/3.3.10 libxc/7.0.0-auto saiblas/2603-gnu-auto
+abacus_libxc_module=libxc/7.0.0-auto
+if [[ "$software" == abacus ]]; then
+    source "$(dirname -- "${BASH_SOURCE[0]}")/abacus_libxc.sh" "$target" "$deployment"
+fi
+module load fftw/3.3.10 "$abacus_libxc_module" saiblas/2603-gnu-auto
+if [[ "$deployment" != default && "${LIBXC_ROOT:-}" != "$abacus_libxc_root" ]]; then
+    echo 'selected Libxc module resolved a different installation' >&2
+    return 2
+fi
 if [[ "$software" != cp2k ]]; then
 module --ignore_cache load elpa/2026.02.001-2603-gnu-auto
 case "$target" in

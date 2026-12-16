@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 target=$1
+source "$(dirname -- "${BASH_SOURCE[0]}")/abacus_libxc.sh" "$target" "${2:-default}"
 opts=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$INSTALL_PREFIX"
       -DBUILD_TESTING=OFF -DGIT_SUBMODULE=OFF -DENABLE_LIBXC=ON
       -DENABLE_MPI=ON -DENABLE_OPENMP=ON -DENABLE_ELPA=ON
@@ -39,6 +40,11 @@ if [[ "$target" != dsprhbm ]]; then
   opts+=(-DENABLE_CUSOLVERMP=ON -DENABLE_CUBLASMP=ON
          -DENABLE_NCCL_PARALLEL_DEVICE=ON)
 fi
+if [[ -n "$abacus_libxc_root" && "${LIBXC_ROOT:-}" != "$abacus_libxc_root" ]]; then
+  echo 'build Libxc root differs from the recorded deployment selection' >&2
+  exit 2
+fi
+opts+=("${abacus_libxc_options[@]}")
 # Configuration and compilation execute on the target partition, never on the
 # login host. Record GCC's native selection in the build log and use it for
 # each independently built image; cpu_arch remains the expected profile label.

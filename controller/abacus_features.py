@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import stat
 import subprocess
-from release_contract import validate_identity
+from release_contract import validate_identity, ABACUS_BETA15_DEPLOYMENT
 from source_cache import checksum
 
 
@@ -27,7 +27,26 @@ def elpa_root(target):
     return "/opt/devtools/elpa/elpa-2026.02.001-2603-gnu-" + variants[target]
 
 
-def check_features(info, cache, dependencies, target, prefix, lock):
+def libxc_root(target, deployment=None):
+    if deployment is None:
+        isa = "avx512" if target in ("dsprhbm", "4v100-avx512") else "avx2"
+        return f"/opt/devtools/libxc/libxc-7.0.0-{isa}"
+    if deployment != ABACUS_BETA15_DEPLOYMENT:
+        raise ValueError("unknown ABACUS deployment selection")
+    partitions = {"dsprhbm": "DSPRHBM", "4v100-avx512": "4V100",
+                  "16v100-avx2": "16V100", "8v100v0-avx512": "8V100V0"}
+    backend = "cpu" if target == "dsprhbm" else "cuda"
+    return f"/opt/devtools/libxc/7.2.1/{partitions[target]}/{backend}-gnu13"
+
+
+def libxc_module(target, deployment=None):
+    if deployment is None:
+        return "libxc/7.0.0-auto"
+    libxc_root(target, deployment)  # Reject unknown selections/targets.
+    return "libxc/7.2.1-" + ("cpu" if target == "dsprhbm" else "cuda") + "-auto"
+
+
+def check_features(info, cache, dependencies, target, prefix, lock, deployment=None):
     """The observed union baseline is mandatory; missing optional libs are errors."""
     gpu = target != "dsprhbm"
     labels = lock["required_info"] + (lock["required_gpu_info"] if gpu else [])
@@ -43,6 +62,12 @@ def check_features(info, cache, dependencies, target, prefix, lock):
     missing = [label for label in labels
                if not re.search(rf"^{re.escape(label)}:\s+yes\b", info, re.MULTILINE)]
     missing += [name for name in options if config.get(name, "").upper() not in ("ON", "1", "TRUE", "YES")]
+    if deployment is not None:
+        selected_root = libxc_root(target, deployment)
+        if config.get("ENABLE_LIBXC_CUDA", "").upper() != ("ON" if gpu else "OFF"):
+            missing.append("ENABLE_LIBXC_CUDA must match the selected Libxc backend")
+        if config.get("Libxc_DIR") != selected_root + "/lib/cmake/Libxc":
+            missing.append("Libxc_DIR must select the qualified public Libxc 7.2.1")
     if not gpu and config.get("USE_CUDA", "").upper() not in ("OFF", "0", "FALSE", "NO"):
         missing.append("CPU target must disable USE_CUDA")
     if "not found" in dependencies:
@@ -54,6 +79,8 @@ def check_features(info, cache, dependencies, target, prefix, lock):
          config.get("NEP_LIBRARY", "").endswith("/libnep_cpu.so") else "libnep.so"):
             str(prefix / "dependencies/nep/lib") + "/",
     }
+    if deployment is not None:
+        expected_libraries["libxc.so"] = selected_root + "/lib/"
     external_ml = ml_roots(lock)
     if external_ml:
         expected_libraries.update({name: external_ml[0] + '/lib/' for name in
@@ -128,7 +155,8 @@ def verify(prefix, target, lock):
     info = subprocess.run([binary, "--info"], check=True, text=True, capture_output=True).stdout
     dependencies = subprocess.run(["ldd", binary], check=True, text=True, capture_output=True).stdout
     cache = (prefix / "share/sai/CMakeCache.txt").read_text()
-    features = check_features(info, cache, dependencies, target, prefix, lock)
+    features = check_features(info, cache, dependencies, target, prefix, lock,
+                              deployment=identity.get("deployment"))
     runtime_env = (prefix / "share/sai/runtime-env.sh").read_text()
     if re.search(r"/(workspace|control|input)(?:/|\b)|/home/[^\s:;]+/controller/", runtime_env):
         raise ValueError("runtime environment depends on a build-only path")
@@ -166,7 +194,7 @@ def expected_roots(identity):
     return {"MPI_HOME": f"/opt/devtools/openmpi/openmpi-5.0.10-nvhpc263-gnu-cuda12-{isa}",
             "OPAL_PREFIX": f"/opt/devtools/openmpi/openmpi-5.0.10-nvhpc263-gnu-cuda12-{isa}",
             "OPENBLAS_ROOT": f"/opt/devtools/saiblas/2603-gnu-{isa}",
-            "LIBXC_ROOT": f"/opt/devtools/libxc/libxc-7.0.0-{isa}",
+            "LIBXC_ROOT": libxc_root(identity["target"], identity.get("deployment")),
             "FFTW_ROOT": "/opt/devtools/fftw/fftw-3.3.10",
             "ELPA_ROOT": elpa_root(identity["target"]),
             "CUDA_HOME": "/opt/devtools/nvidia/cuda-12.9.1",
@@ -183,7 +211,10 @@ def make_entry(identity, environment, loaded_modules, ldd, lock=None):
     for key, expected in roots.items():
         if environment.get(key) != expected:
             raise ValueError(f"native dependency {key} does not match this partition: {environment.get(key)}")
-    modules = MODULES + (["gcc/13.3.0"] if identity["target"] == "dsprhbm" else ["nvmplibs/26.7-tmp"])
+    # Preserve dependency order: CUDA 12.9.1 follows Libxc's CUDA 12.4.1 paths.
+    modules = [libxc_module(identity["target"], identity.get("deployment"))
+               if name == "libxc/7.0.0-auto" else name for name in MODULES]
+    modules += (["gcc/13.3.0"] if identity["target"] == "dsprhbm" else ["nvmplibs/26.7-tmp"])
     if not set(modules + ["nvhpc/26.3-gnu-cuda12-tuned"]) <= set(loaded_modules):
         raise ValueError("native dependencies were not actually loaded during this build")
     external = sorted(set(roots.values()) | {str(MODULE_ROOT)})
@@ -191,6 +222,11 @@ def make_entry(identity, environment, loaded_modules, ldd, lock=None):
                  ["/opt/devtools/nvidia/mp_libs"])
     external_ml = ml_roots(lock or {})
     external += external_ml
+    if identity.get("deployment") is not None:
+        external += ["/opt/devtools/gcc/13.3.0"]
+        if identity["target"] != "dsprhbm":
+            external += ["/opt/devtools/nvidia/cuda-12.4.1"]
+        external = sorted(set(external))
     if "not found" in ldd:
         raise ValueError("native metadata cannot record unresolved runtime libraries")
     resolved = re.findall(r"=>\s+(/\S+)", ldd)
@@ -234,12 +270,16 @@ def generate(prefix):
     lock = json.loads((metadata / 'dependency-lock.json').read_text())
     entry = make_entry(identity, os.environ, loaded, ldd, lock)
     module_files = entry["runtime"]["modules"] + ["nvhpc/26.3-gnu-cuda12-tuned"]
-    module_hashes = {name: checksum(MODULE_ROOT / name) for name in module_files}
+    module_hashes = {name: checksum(MODULE_ROOT / (name + ".lua" if name.startswith("libxc/7.2.1-") else name))
+                     for name in module_files}
     evidence = dict(identity=identity, modulefile_sha256=module_hashes,
                     resolved_roots=expected_roots(identity), ldd=ldd,
                     dependency_lock_sha256=checksum(metadata / "dependency-lock.json"),
                     auto_module_status="site files checked; exact ISA roots verified during build; native Lmod load/unload on allocation pending",
                     performance_status="native scientific and same-resource performance acceptance pending")
+    if identity.get("deployment") is not None:
+        evidence["deployment"] = identity["deployment"]
+        evidence["libxc_library_sha256"] = checksum(Path(expected_roots(identity)["LIBXC_ROOT"]) / "lib/libxc.so")
     (metadata / "native-entry.json").write_text(json.dumps(entry, sort_keys=True, indent=2) + "\n")
     (metadata / "native-dependencies.json").write_text(json.dumps(evidence, sort_keys=True, indent=2) + "\n")
     return entry

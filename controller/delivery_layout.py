@@ -45,6 +45,8 @@ def validate_record(record):
     for key in ("track", "source_ref"):
         if key in record and record[key] != identity[key]:
             raise ValueError("delivery track/reference differs from its identity")
+    if "deployment" in record and record["deployment"] != identity.get("deployment"):
+        raise ValueError("delivery deployment selection differs from its identity")
     return identity
 
 

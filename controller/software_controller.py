@@ -12,7 +12,7 @@ import time
 from remote_controller import TARGETS, safe_name, safe_sha, container_command, site_app_binds, cp2k_mpi_build_binds, project_batch_directives, private_scratch, gpumd_qos
 from source_cache import checksum
 from module_publication import publish_module, validate_module
-from release_contract import make_identity, TRACKS
+from release_contract import make_identity, TRACKS, ABACUS_BETA15_DEPLOYMENT
 from delivery_layout import CONTRACT_SCHEMA, artifact_path, catalog_dir, validate_record
 
 ROOT = Path(os.environ.get("SAI_SOFTWARE_ROOT", Path.home() / "sai-hpc-software")).resolve()
@@ -22,7 +22,7 @@ def contract_files(software):
     common = ["software_controller.py", "remote_controller.py", "source_cache.py", "module_publication.py", "create_rootfs.sh", "environment.sh",
               "release_contract.py", "resolve_source.py", "delivery_layout.py"]
     if software == "abacus":
-        return common + ["container_entry.sh", "abacus_build.sh", "runtime_controller.py",
+        return common + ["container_entry.sh", "abacus_build.sh", "abacus_libxc.sh", "runtime_controller.py",
                          "cp2k_image_driver.py", "managed_overlay.py", "cp2k_overlay_sync.py",
                          "gpu_feature_controller.py", "gpu_feature_runtime.sh", "abacus",
                          "abacus_dependencies.py", "abacus_dependencies.sh",
@@ -67,7 +67,8 @@ def recipe_fingerprint(software, control=None):
 
 def request_identity(args):
     return make_identity(args.software, args.track, args.source_ref, args.sha,
-                         args.version, recipe_fingerprint(args.software), args.target)
+                         args.version, recipe_fingerprint(args.software), args.target,
+                         deployment=getattr(args, "deployment", None))
 
 def identity(args):
     print(json.dumps(request_identity(args), sort_keys=True))
@@ -667,6 +668,8 @@ def main():
     a.add_argument("--resume-run", help="repack a terminated run's existing overlay; never rebuild source")
     a.add_argument("--track", choices=TRACKS, required=True)
     a.add_argument("--source-ref", required=True)
+    a.add_argument("--deployment", choices=[ABACUS_BETA15_DEPLOYMENT],
+                   help="explicit pinned deployment; omission retains the default dependency policy")
     a = sub.add_parser("monitor")
     a.add_argument("run_id"); a.add_argument("--timeout", type=int, default=14400)
     a.add_argument("--interval", type=int, default=15)
@@ -675,11 +678,13 @@ def main():
         a.add_argument(field)
     a.add_argument("--track", choices=TRACKS, required=True)
     a.add_argument("--source-ref", required=True)
+    a.add_argument("--deployment", choices=[ABACUS_BETA15_DEPLOYMENT])
     a = sub.add_parser("identity")
     for field in ("software", "sha", "version", "target"):
         a.add_argument(field)
     a.add_argument("--track", choices=TRACKS, required=True)
     a.add_argument("--source-ref", required=True)
+    a.add_argument("--deployment", choices=[ABACUS_BETA15_DEPLOYMENT])
     a = sub.add_parser("publish")
     a.add_argument("run_id")
     args = p.parse_args()

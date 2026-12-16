@@ -54,6 +54,8 @@ DELIVERY_SOFTWARE = {
 STACK_SOFTWARE = frozenset(("deepmd-kit", "lammps"))
 MAX_VERSION_LABEL = 64
 MAX_BUILD_ID = 106
+ABACUS_BETA15_DEPLOYMENT = "abacus-beta15-libxc721"
+ABACUS_BETA15_SOURCE = "e592db8e9651bd2eb69a571c3cc9728418f03267"
 
 
 def claim_build(root, identities, run_id, *, retry=False, resume=False):
@@ -105,7 +107,7 @@ def claim_build(root, identities, run_id, *, retry=False, resume=False):
             raise ValueError("run already claimed; retry with a new run id")
         prior = {}
         requested_software = {identity["software"] for identity in identities}
-        fields = ("software", "track", "source_ref", "source_sha", "target")
+        fields = ("software", "track", "source_ref", "source_sha", "target", "deployment")
         if any(identity["track"] != "development" for identity in identities) and not retry:
             for task in sorted((root / "runs").iterdir()):
                 recorded = task / "input/build-attempt.json"
@@ -143,10 +145,10 @@ def claim_build(root, identities, run_id, *, retry=False, resume=False):
                             and source["software"] not in requested_software):
                         continue
                     source = validate_identity(source)
-                    prior[tuple(source[key] for key in fields)] = task.name
+                    prior[tuple(source.get(key) for key in fields)] = task.name
         selected, skipped = [], []
         for identity in identities:
-            previous = prior.get(tuple(identity[key] for key in fields))
+            previous = prior.get(tuple(identity.get(key) for key in fields))
             if identity["track"] == "development" or retry or previous is None:
                 selected.append(identity)
             else:
@@ -232,7 +234,8 @@ def _stack(software, source_sha, sources):
 
 
 def make_identity(software, track, source_ref, source_sha, source_version,
-                  recipe_sha256, target, stack_sources=None, *, layout_schema=SCHEMA):
+                  recipe_sha256, target, stack_sources=None, *, layout_schema=SCHEMA,
+                  deployment=None):
     """Return provenance and the final host/container installation prefix.
 
     ``target`` is a registered architecture key, while the final prefix
@@ -255,7 +258,15 @@ def make_identity(software, track, source_ref, source_sha, source_version,
         raise ValueError("target partition no longer matches the delivery contract")
     label = _version_label(source_version)
     stack, stack_digest = _stack(software, source_sha, stack_sources)
+    if deployment is not None:
+        if (deployment != ABACUS_BETA15_DEPLOYMENT or software != "abacus"
+                or track != "release" or source_ref != "v3.11.0-beta15"
+                or source_version != "v3.11.0-beta15" or source_sha != ABACUS_BETA15_SOURCE
+                or layout_schema != SCHEMA):
+            raise ValueError("deployment selection requires the pinned ABACUS beta15 release")
     build_id = f"{label}-g{source_sha[:12]}-r{recipe_sha256[:12]}"
+    if deployment is not None:
+        build_id += "-d" + hashlib.sha256(deployment.encode("ascii")).hexdigest()[:12]
     if stack_digest:
         build_id += "-s" + stack_digest[:12]
     if len(build_id) > MAX_BUILD_ID:
@@ -263,7 +274,7 @@ def make_identity(software, track, source_ref, source_sha, source_version,
     prefix = (f"/opt/software/{software}/{track}/{build_id}/{PARTITIONS[target]}"
               if layout_schema == 1 else
               f"/opt/apps/{software}/{APP_STEMS.get(software, software)}-{track}-{build_id}/{PARTITIONS[target]}")
-    return {
+    identity = {
         "schema": layout_schema, "software": software, "track": track,
         "repository": profile["repository"], "source_ref": source_ref,
         "source_sha": source_sha, "source_version": source_version,
@@ -275,6 +286,9 @@ def make_identity(software, track, source_ref, source_sha, source_version,
         "install_prefix": prefix,
         "stack_sources": stack, "stack_digest": stack_digest,
     }
+    if deployment is not None:
+        identity["deployment"] = deployment
+    return identity
 
 
 def validate_identity(record):
@@ -286,7 +300,8 @@ def validate_identity(record):
     if not isinstance(record, dict):
         raise ValueError("identity must be a versioned object")
     try:
-        expected = make_identity(layout_schema=record["schema"], **{name: record[name] for name in (
+        expected = make_identity(layout_schema=record["schema"], deployment=record.get("deployment"),
+                                 **{name: record[name] for name in (
             "software", "track", "source_ref", "source_sha", "source_version",
             "recipe_sha256", "target", "stack_sources")})
         # JSON comparison distinguishes bool/int and int/float schema changes.
