@@ -279,6 +279,19 @@ def needs_modern_md_model(force_source):
                              force_source))
 
 
+def parity_model(text):
+    """Restore GPUMD's former 25% neighbor allowance once, from the pinned NEP4 input."""
+    header, cutoff, weights = text.split('\n', 2)
+    fields = cutoff.split()
+    if len(fields) != 5 or fields[0] != 'cutoff':
+        raise ValueError('expected radial and angular capacities in parity model cutoff')
+    limits = [int(value) for value in fields[3:]]
+    if min(limits) <= 0:
+        raise ValueError('invalid parity model neighbor capacity')
+    fields[3:] = [str(math.ceil(limit * 1.25)) for limit in limits]
+    return header + '\n' + ' '.join(fields) + '\n' + weights
+
+
 def prepare(source, destination):
     """Keep parity fixtures stable; train/JIT/GNEP use the resolved source.
 
@@ -303,6 +316,8 @@ def prepare(source, destination):
         data = row['text'].encode()
         if hashlib.sha256(data).hexdigest() != row['sha256']:
             raise ValueError('changed GPUMD parity fixture: ' + name)
+        if name.endswith('/nep.txt'):
+            data = parity_model(row['text']).encode()
         (destination / name).write_bytes(data)
     # New NEP training/prediction intentionally rejects legacy model syntax.
     # Convert this same fixed potential with

@@ -138,7 +138,17 @@ class GpumdContractTests(unittest.TestCase):
                                  (examples / 'nep.restart').read_bytes())
                 reference = json.loads((ROOT / 'controller/gpumd_reference_cases.json').read_text())
                 for name, record in reference['files'].items():
-                    self.assertEqual((destination / name).read_bytes(), record['text'].encode())
+                    expected = record['text']
+                    if name.endswith('/nep.txt'):
+                        expected = expected.replace('cutoff 8 4 73 8\n', 'cutoff 8 4 92 10\n', 1)
+                    self.assertEqual((destination / name).read_bytes(), expected.encode())
+
+    def test_parity_model_rounds_both_capacities_up_and_rejects_invalid_limits(self):
+        model = 'nep4 1 Si\ncutoff 6.5 3.5 {}\nweights\n'
+        self.assertEqual(science.parity_model(model.format('20 9')), model.format('25 12'))
+        for limits in ('20', '0 9', '20 -1', '20 9.5', '20 9 3'):
+            with self.subTest(limits=limits), self.assertRaises(ValueError):
+                science.parity_model(model.format(limits))
 
     def test_training_fixture_prefers_current_layout_and_reports_missing_paths(self):
         with tempfile.TemporaryDirectory() as temporary:
