@@ -21,6 +21,26 @@ from release_contract import make_identity
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_subsecond_retest_requires_independent_support(self):
+        def report(candidate, system):
+            return dict(runs=[dict(measured=True, arm=arm, rounded_iteration_seconds=t)
+                              for arm, times in (("candidate", candidate), ("system", system))
+                              for t in times])
+
+        # Daily 50875376547, DSPRHBM HSE and DeePKS.
+        first = report([.54, .55, .55], [9.79, .55, .65])
+        repeat = report([3.94, .54, 1.01], [.68, .57, .65])
+        self.assertAlmostEqual(benchmark.check_scf_performance(repeat, first), .55 / .65)
+        for current, original in (
+            (repeat, None),
+            (report([.72] * 3, [.65, .64, .66]), report([.71, .72, 4.01], [.63, .68, .65])),
+            (report([.8] * 3, [.65] * 3), first),
+            (report([1, 2, 3], [1] * 3), report([1] * 3, [1] * 3)),
+            (report([.6, .9, .9], [.6] * 3), report([.8] * 3, [.75] * 3)),
+        ):
+            with self.subTest(current=current), self.assertRaises(benchmark.PerformanceRegression):
+                benchmark.check_scf_performance(current, original)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -639,6 +659,23 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(parsed["rounded_iteration_seconds"], 0.34)
         with self.assertRaises(ValueError):
             benchmark.parse_scf(stdout.replace("0.34", "NaN"), scf, "1.50")
+
+    def test_json_timing_requires_matching_iterations_and_detects_hidden_slowdown(self):
+        def sample(arm, times):
+            stdout = "ITER ETOT/eV EDIFF/eV DRHO TIME/s\nCG1 -1 0 0 0.03\n"
+            scf = "#SCF IS CONVERGED#\n!FINAL_ETOT_IS -1 eV\n"
+            raw = json.dumps({"output": [{"scf": [{"time": t} for t in times]}]})
+            return dict(benchmark.parse_scf(stdout, scf, "1", raw), measured=True, arm=arm)
+
+        for invalid in ([], [.03, .03], [.0351], [float("nan")], [True]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                sample("candidate", invalid)
+        report = dict(runs=[sample("candidate", [.0349]), sample("system", [.026])] * 3)
+        with self.assertRaises(benchmark.PerformanceRegression):
+            benchmark.check_scf_performance(report, report)
+        report["runs"][0].pop("iteration_seconds")
+        with self.assertRaisesRegex(ValueError, "incomplete JSON"):
+            benchmark.check_scf_performance(report, None)
 
     def test_cli_prepare_submit_and_analyze_are_separate(self):
         args = self.args()
