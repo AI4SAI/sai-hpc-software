@@ -21,6 +21,26 @@ from release_contract import make_identity
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_subsecond_retest_requires_independent_support(self):
+        def report(candidate, system):
+            return dict(runs=[dict(measured=True, arm=arm, rounded_iteration_seconds=t)
+                              for arm, times in (("candidate", candidate), ("system", system))
+                              for t in times])
+
+        # Daily 50875376547, DSPRHBM HSE and DeePKS.
+        first = report([.54, .55, .55], [9.79, .55, .65])
+        repeat = report([3.94, .54, 1.01], [.68, .57, .65])
+        self.assertAlmostEqual(benchmark.check_scf_performance(repeat, first), .55 / .65)
+        for current, original in (
+            (repeat, None),
+            (report([.72] * 3, [.65, .64, .66]), report([.71, .72, 4.01], [.63, .68, .65])),
+            (report([.8] * 3, [.65] * 3), first),
+            (report([1, 2, 3], [1] * 3), report([1] * 3, [1] * 3)),
+            (report([.6, .9, .9], [.6] * 3), report([.8] * 3, [.75] * 3)),
+        ):
+            with self.subTest(current=current), self.assertRaises(benchmark.PerformanceRegression):
+                benchmark.check_scf_performance(current, original)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)

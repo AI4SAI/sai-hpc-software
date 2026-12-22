@@ -18,7 +18,7 @@ import time
 
 from remote_controller import TARGETS, safe_name, project_batch_directives, private_scratch, project_qos
 from source_cache import checksum
-from delivery_layout import artifact_path, load_artifact
+from delivery_layout import PerformanceRegression, artifact_path, check_performance, load_artifact
 from release_contract import validate_identity
 from abacus_features import elpa_root
 from runtime_controller import CPU_RANKFILE
@@ -629,7 +629,35 @@ def verify_retest(task, request, evidence):
         raise ValueError("ABACUS retest original results are incomplete or changed")
     if any(first[key] != evidence[key] for key in ("case_files", "system_binary")):
         raise ValueError("ABACUS retest changed the materialized inputs or baseline binary")
-    return dict(run_id=original.name, evidence_sha256=report_sha, job=first["job"])
+    return dict(run_id=original.name, evidence_sha256=report_sha, job=first["job"],
+                runs=first["runs"])
+
+
+def check_scf_performance(evidence, original):
+    """Only a verified, previously passing short case can survive a noisy retest."""
+    metric = "rounded_iteration_seconds"
+
+    def samples(runs, arm):
+        return [r[metric] for r in runs if r["measured"] and r["arm"] == arm]
+
+    current = evidence["runs"]
+    candidate = samples(current, "candidate")
+    baseline = samples(current, "system")
+    median = statistics.median
+    try:
+        return check_performance(median(candidate), median(baseline))
+    except PerformanceRegression:
+        if original is None or median(baseline) >= 1:
+            raise
+        previous = samples(original["runs"], "candidate")
+        system = samples(original["runs"], "system")
+        if median(system) >= 1:
+            raise
+        # A passing sibling can be rerun with the failing case. Require both
+        # a clean first round and recovery within the repeat before pooling.
+        check_performance(median(previous), median(system))
+        check_performance(min(candidate), median(baseline))
+        return check_performance(median(previous + candidate), median(system + baseline))
 
 
 def analyze(task):

@@ -175,12 +175,9 @@ def validate_acceptance(manifest):
         evidence = verify_evidence(task, request)
         if evidence != json.loads(evidence_path.read_text()):
             raise ValueError(f"{name} scientific results changed after verification")
-        from delivery_layout import check_performance
         if benchmark:
-            from abacus_benchmark import verify_retest
-            verify_retest(task, request, evidence)
-            timing = evidence['statistics']['rounded_iteration_seconds']
-            check_performance(timing['candidate']['median'], timing['system']['median'])
+            from abacus_benchmark import check_scf_performance, verify_retest
+            check_scf_performance(evidence, verify_retest(task, request, evidence))
         if (evidence.get("job") != proof.get("job") or
                 evidence.get("artifact_sha256") != manifest["sha256"]):
             raise ValueError("acceptance evidence does not match its job or image")
