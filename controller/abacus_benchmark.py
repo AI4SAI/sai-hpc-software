@@ -363,7 +363,14 @@ def materialize(task):
                         source_input=source, source_files=source_files, case_files=files, case_device=device))
 
 
-def parse_scf(stdout, scf, wall):
+def scf_metric(runs):
+    sources = {"iteration_seconds" in run for run in runs if run["measured"]}
+    if len(sources) != 1:
+        raise ValueError("incomplete JSON SCF timing across measured runs")
+    return "iteration_seconds" if True in sources else "rounded_iteration_seconds"
+
+
+def parse_scf(stdout, scf, wall, timing_json=None):
     if "#SCF IS CONVERGED#" not in scf:
         raise ValueError("SCF did not converge")
     energies = re.findall(r"!FINAL_ETOT_IS\s+(\S+)\s+eV", scf)
@@ -384,8 +391,20 @@ def parse_scf(stdout, scf, wall):
             not all(math.isfinite(x) for x in (energy, wall_seconds)) or
             wall_seconds <= 0 or sum(times) <= 0):
         raise ValueError("missing or invalid finite positive SCF timing/energy")
-    return {"energy_ev": energy, "wall_seconds": wall_seconds,
-            "rounded_iteration_seconds": round(sum(times), 8), "iterations": len(times)}
+    result = {"energy_ev": energy, "wall_seconds": wall_seconds,
+              "rounded_iteration_seconds": round(sum(times), 8), "iterations": len(times)}
+    if timing_json is not None:
+        try:
+            durations = [step["time"] for output in json.loads(timing_json)["output"]
+                         for step in output["scf"]]
+        except (KeyError, TypeError) as exc:
+            raise ValueError("missing JSON SCF timing") from exc
+        if len(durations) != len(times) or any(
+                type(t) not in (int, float) or not math.isfinite(t) or t <= 0 or
+                round(t, 2) != printed for t, printed in zip(durations, times)):
+            raise ValueError("JSON SCF timing differs from TIME/s")
+        result["iteration_seconds"] = math.fsum(durations)
+    return result
 
 
 def check_affinity(traces, rank_hosts, request):
@@ -529,8 +548,10 @@ def verify_evidence(task, request):
             r"(?m)(?:^\s*|,\s*)OpenMP thread number:\s*(\d+)(?=,|\s*$)", stdout)
         if not reported_threads or set(reported_threads) != {str(r["threads"])}:
             raise ValueError("ABACUS reported OpenMP thread count differs from the request")
+        timing = base / "abacus.json"
         result = parse_scf(stdout, read(base / r["scf_log"]),
-                           read(base / "wall-seconds.txt"))
+                           read(base / "wall-seconds.txt"),
+                           read(timing) if (task / timing).exists() else None)
         if r.get("rank_output") == "direct-v1":
             output = task / base / "rank-output"
             expected = {f"rank.{rank}" for rank in range(r["ranks"])}
@@ -577,7 +598,10 @@ def verify_evidence(task, request):
     elif delta > 1e-5:
         raise ValueError("SCF energy difference exceeds 1e-5 eV")
     stats = {}
-    for metric in ("wall_seconds", "rounded_iteration_seconds"):
+    metrics = ["wall_seconds", "rounded_iteration_seconds"]
+    if scf_metric(records) == "iteration_seconds":
+        metrics.append("iteration_seconds")
+    for metric in metrics:
         stats[metric] = {}
         for arm in ("system", "candidate"):
             values = [x[metric] for x in records if x["measured"] and x["arm"] == arm]
@@ -591,7 +615,9 @@ def verify_evidence(task, request):
                     controller_sha256=r["controller_sha256"], job_script_sha256=r["job_script_sha256"],
                     energy_spread_ev=delta, energy_reference=reference,
                     statistics=stats, runs=records, files=files,
-                    timing_note="Iteration times sum the rounded SCF TIME/s column; wall measures mpirun only.",
+                    timing_note=("Iteration times sum unrounded abacus.json SCF durations checked against TIME/s."
+                                 if "iteration_seconds" in stats else
+                                 "Iteration times sum the rounded SCF TIME/s column; wall measures mpirun only."),
                     affinity_note="Physical/logical CPU sets and OpenMP environment match for every host/local rank; "
                                   "binding is recorded before exec, not sampled per OpenMP worker thread.")
 
@@ -635,12 +661,12 @@ def verify_retest(task, request, evidence):
 
 def check_scf_performance(evidence, original):
     """Only a verified, previously passing short case can survive a noisy retest."""
-    metric = "rounded_iteration_seconds"
+    current = evidence["runs"]
+    metric = scf_metric(current)
 
     def samples(runs, arm):
         return [r[metric] for r in runs if r["measured"] and r["arm"] == arm]
 
-    current = evidence["runs"]
     candidate = samples(current, "candidate")
     baseline = samples(current, "system")
     median = statistics.median
@@ -648,6 +674,8 @@ def check_scf_performance(evidence, original):
         return check_performance(median(candidate), median(baseline))
     except PerformanceRegression:
         if original is None or median(baseline) >= 1:
+            raise
+        if metric != scf_metric(original["runs"]):
             raise
         previous = samples(original["runs"], "candidate")
         system = samples(original["runs"], "system")

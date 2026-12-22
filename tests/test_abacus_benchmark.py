@@ -660,6 +660,23 @@ class BenchmarkTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             benchmark.parse_scf(stdout.replace("0.34", "NaN"), scf, "1.50")
 
+    def test_json_timing_requires_matching_iterations_and_detects_hidden_slowdown(self):
+        def sample(arm, times):
+            stdout = "ITER ETOT/eV EDIFF/eV DRHO TIME/s\nCG1 -1 0 0 0.03\n"
+            scf = "#SCF IS CONVERGED#\n!FINAL_ETOT_IS -1 eV\n"
+            raw = json.dumps({"output": [{"scf": [{"time": t} for t in times]}]})
+            return dict(benchmark.parse_scf(stdout, scf, "1", raw), measured=True, arm=arm)
+
+        for invalid in ([], [.03, .03], [.0351], [float("nan")], [True]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                sample("candidate", invalid)
+        report = dict(runs=[sample("candidate", [.0349]), sample("system", [.026])] * 3)
+        with self.assertRaises(benchmark.PerformanceRegression):
+            benchmark.check_scf_performance(report, report)
+        report["runs"][0].pop("iteration_seconds")
+        with self.assertRaisesRegex(ValueError, "incomplete JSON"):
+            benchmark.check_scf_performance(report, None)
+
     def test_cli_prepare_submit_and_analyze_are_separate(self):
         args = self.args()
         env = dict(os.environ, SAI_SOFTWARE_ROOT=str(self.root))
