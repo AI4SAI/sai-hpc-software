@@ -20,6 +20,27 @@ from remote_controller import HPCX_ROOT, HCOLL_BUILD_PREFIX
 
 
 class CP2KSourceLayoutTests(unittest.TestCase):
+    def test_removal_requires_included_lists_and_native_grpp(self):
+        src = self.source / "src"
+        (src / "libgrpp_integrals.F").unlink()
+        methods = src / contract.GRPP_METHODS
+        methods.parent.mkdir()
+        methods.write_text("MODULE grpp_methods\nEND MODULE grpp_methods\n")
+        lists = src / "CMakeSources.cmake"
+        lists.write_text(f"list(APPEND CP2K_SRCS_F {contract.GRPP_METHODS})\n"
+                         "list(APPEND CP2K_SRCS_C libint_c_api.c)\n")
+        cmake = src / "CMakeLists.txt"
+        cmake.write_text(self.include)
+        self.assertEqual(self.check()["libgrpp"], "upstream_removed")
+        for text in ("# " + self.include, self.include + "list(APPEND CP2K_SRCS_C grpp/grpp.c)"):
+            cmake.write_text(text)
+            with self.assertRaises(ValueError):
+                self.check()
+        cmake.write_text(self.include)
+        methods.write_text("! MODULE grpp_methods")
+        with self.assertRaises(ValueError):
+            self.check()
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

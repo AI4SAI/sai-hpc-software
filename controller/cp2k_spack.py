@@ -15,6 +15,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import sys
 
 SPACK_COMMIT = "3e19345b6e12f5ff1b874f4059622fc6a1fd804a"
 PACKAGES_COMMIT = "535022224b610cb07dcbf63cef5bd68c6a2aae24"
@@ -52,13 +53,56 @@ LIBXS_DEVELOPMENT_SHA256 = 'f5d558a4d490ffa9aad0cb842b1eaedb0801a681b99c953b9aa0
 LIBXS_DEVELOPMENT_URL = 'https://codeload.github.com/hfp/libxs/tar.gz/de26d29'
 
 
-def source_updates():
+XS_PINS = {
+    'libxs': {
+        '1.0.0': 'de26f50cb986a2f0e4f92c0eb489d40a44f7e4c5acd22751a6cfa2829dabd04d',
+        '930a2c4': '552f9dd5af66b593d81aeb5aeb8acedba01943ae8d0c1bc036ea79f5fa591e88',
+        'cc9188a': LIBXS_SHA256, 'de26d29': LIBXS_DEVELOPMENT_SHA256,
+        '2.0.0': '757009121d657c4db2f990a7daf960a4667766d07cf0935c958eaa470165c281',
+    },
+    'libxstream': {
+        '2.0.0': 'd36897a661b9d164f0d86e7f2cee60401fafe8005715239547505e68cab1e03c',
+    },
+}
+
+
+def toolchain_pin(package, text):
+    def literal(field):
+        key = package + '_' + field
+        lines = [line.strip() for line in text.splitlines()
+                 if re.search(r'\b' + key + r'\s*\+?=', line) and not line.lstrip().startswith('#')]
+        match = len(lines) == 1 and re.fullmatch(key + r'="([^"]+)"', lines[0])
+        return match[1] if match else ''
+
+    version, digest = literal('ver'), literal('sha256')
+    known = XS_PINS[package].get(version)
+    if (not re.fullmatch(r'[0-9a-f]{64}', digest) or
+            (known != digest if known else not re.fullmatch(r'[2-9][0-9]*\.[0-9]+\.[0-9]+', version))):
+        raise ValueError('unsupported or missing CP2K LibXS declaration for ' + package)
+    return version, digest
+
+
+def xs_updates(repository, commit):
+    from source_cache import git, sha
+    updates = []
+    for package in XS_PINS:
+        path = 'tools/toolchain/scripts/stage4/install_' + package + '.sh'
+        version, digest = toolchain_pin(package, git(repository, 'show', sha(commit) + ':' + path))
+        if version != '1.0.0':
+            updates.append((f'{package}-{version}.tar.gz', digest))
+        if version in ('1.0.0', '930a2c4', 'cc9188a', 'de26d29'):
+            break  # Pre-7101 builds only consume LibXS.
+    return updates
+
+
+def source_updates(xs=None):
+    if xs is None:
+        xs = ((LIBXS_ARCHIVE, LIBXS_SHA256), (LIBXS_DEVELOPMENT_ARCHIVE, LIBXS_DEVELOPMENT_SHA256))
     return ((WIGNERNJ_ARCHIVE, WIGNERNJ_SHA256),
             (TBLITE_RELEASE_ARCHIVE, TBLITE_RELEASE_SHA256),
             (TBLITE_DEVELOPMENT_ARCHIVE, TBLITE_DEVELOPMENT_SHA256),
             (ELPA_ARCHIVE, ELPA_SHA256), (LIBXC_ARCHIVE, LIBXC_SHA256),
-            (LIBXC_DEVELOPMENT_ARCHIVE, LIBXC_DEVELOPMENT_SHA256),
-            (LIBXS_ARCHIVE, LIBXS_SHA256), (LIBXS_DEVELOPMENT_ARCHIVE, LIBXS_DEVELOPMENT_SHA256))
+            (LIBXC_DEVELOPMENT_ARCHIVE, LIBXC_DEVELOPMENT_SHA256), *xs)
 
 
 def cache_source_update(archive, digest):
@@ -168,6 +212,13 @@ def write_config(output: Path, value: dict) -> None:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ['xs-updates']:
+        print(json.dumps(xs_updates(*sys.argv[2:])))
+        return 0
+    if sys.argv[1:2] == ['xs-pin']:
+        package, script = sys.argv[2:]
+        print(*toolchain_pin(package, Path(script).read_text()))
+        return 0
     parser = argparse.ArgumentParser()
     parser.add_argument("partition", choices=sorted(TARGETS))
     parser.add_argument("cache", type=Path)

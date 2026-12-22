@@ -24,7 +24,7 @@ import time
 from remote_controller import TARGETS, safe_name
 from delivery_layout import artifact_path, load_artifact, validate_record
 from source_cache import checksum
-from cp2k_feature_contract import GRPP_INTEGRATIONS
+from cp2k_feature_contract import GRPP_INTEGRATIONS, GRPP_METHODS
 
 ROOT = Path(os.environ.get("SAI_SOFTWARE_ROOT", Path.home() / "sai-hpc-software")).resolve()
 CONTROL = Path(__file__).resolve().parent
@@ -276,12 +276,17 @@ def feature_comparison(candidate, baseline, equivalences=None, approved_exceptio
         equivalent["libgrpp"] = "builtin_with_source_evidence"
         missing.remove("libgrpp")
     exceptions = {}
+    removed = []
+    if "libgrpp" in missing and (equivalences or {}).get("libgrpp") == "upstream_removed":
+        removed.append("libgrpp")
+        missing.remove("libgrpp")
     if "quip" in missing and (approved_exceptions or {}).get("quip") == "user-approved: upstream removed in CP2K 2026":
         exceptions["quip"] = approved_exceptions["quip"]
         missing.remove("quip")
     if missing:
         raise ValueError("candidate lacks baseline features: " + ", ".join(sorted(missing)))
-    return {"missing": [], "equivalent": equivalent, "approved_exceptions": exceptions}
+    return {"missing": [], "equivalent": equivalent, "approved_exceptions": exceptions,
+            **({"upstream_removed": removed} if removed else {})}
 
 
 def parse_science(log, forces, elapsed, case):
@@ -817,19 +822,26 @@ def verify_evidence(task, request, *, allow_reference=True):
     if request["gpus_per_node"] and not {"offload_cuda", "dbcsr_acc"}.issubset(versions["baseline"]["flags"]):
         raise ValueError("GPU baseline lacks CUDA/DBCSR offload support")
     changes = json.loads(read("results/upstream-feature-changes.json"))
+    builtin = changes.get("libgrpp") == "builtin"
+    expected = {"src/CMakeLists.txt", "CMakeLists.txt"}
+    evidence = changes.get("evidence", {})
+    if builtin:
+        valid = any(set(evidence) == expected | {"src/" + name, *extra}
+                    for name in GRPP_INTEGRATIONS for extra in ((), ("src/CMakeSources.cmake",)))
+    else:
+        valid = (changes.get("libgrpp") == "upstream_removed" and
+                 set(evidence) == expected | {"src/CMakeSources.cmake", "src/" + GRPP_METHODS})
     if (files["results/upstream-feature-changes.json"] != request["feature_changes_sha256"] or
             changes.get("source_sha") != request["source_sha"] or
-            changes.get("libgrpp") != "builtin" or changes.get("quip") != "upstream_removed" or
+            not valid or changes.get("quip") != "upstream_removed" or
             changes.get("approved_parity_exceptions") != APPROVED_EXCEPTIONS or
-            not any(set(changes.get("evidence", {})) == {"src/CMakeLists.txt", "CMakeLists.txt", "src/" + name, *extra}
-                    for name in GRPP_INTEGRATIONS for extra in ((), ("src/CMakeSources.cmake",))) or
             any(not re.fullmatch(r"[0-9a-f]{64}", value) for value in changes["evidence"].values())):
         raise ValueError("upstream feature equivalence evidence is invalid")
     # The source checks are made by the trusted build recipe before sealing the
     # artifact. The one QUIP exception was explicitly approved by the user; it
     # is reported, not described as an unqualified feature superset.
     parity = feature_comparison(versions["candidate"], versions["baseline"],
-                                {"libgrpp": "builtin_with_source_evidence"},
+                                {"libgrpp": "builtin_with_source_evidence" if builtin else "upstream_removed"},
                                 {"quip": "user-approved: upstream removed in CP2K 2026"})
     if not {"tblite", "libdftd4"}.issubset(versions["candidate"]["flags"]):
         raise ValueError("candidate lacks required TBLITE/DFTD4 features")
