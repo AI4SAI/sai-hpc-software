@@ -336,6 +336,23 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(len(result["samples"]), len(benchmark.CASES) * 8)
         self.assertEqual(result["timings"]["water64-gpw"]["measured_repetitions"], 3)
 
+    def test_removed_grpp_requires_native_module_evidence(self):
+        path = self.task / "results/upstream-feature-changes.json"
+        changes = json.loads(path.read_text())
+        changes["libgrpp"] = "upstream_removed"
+        evidence = changes["evidence"]
+        evidence["src/CMakeSources.cmake"] = evidence.pop("src/libgrpp_integrals.F")
+        module = "src/pseudopotentials/grpp_methods.F"
+        evidence[module] = "d" * 64
+        self.write("results/upstream-feature-changes.json", json.dumps(changes))
+        self.request["feature_changes_sha256"] = checksum(path)
+        benchmark.verify_evidence(self.task, self.request)
+        del evidence[module]
+        self.write("results/upstream-feature-changes.json", json.dumps(changes))
+        self.request["feature_changes_sha256"] = checksum(path)
+        with self.assertRaisesRegex(ValueError, "equivalence evidence is invalid"):
+            benchmark.verify_evidence(self.task, self.request)
+
     def test_split_source_list_evidence_is_accepted_but_unknown_or_missing_files_are_not(self):
         path = self.task / "results/upstream-feature-changes.json"
         changes = json.loads(path.read_text())

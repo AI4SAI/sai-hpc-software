@@ -239,6 +239,9 @@ class CiLifecycleTests(unittest.TestCase):
                         raise subprocess.CalledProcessError(1, argv)
                     if (script, operation) == ("source_cache.py", "inventory"):
                         stdout = json.dumps({"cache_shas": [upstream]})
+                    elif (script, operation) == ("cp2k_spack.py", "xs-updates"):
+                        stdout = json.dumps([["libxs-2.0.0.tar.gz", "a" * 64],
+                                             ["libxstream-2.0.0.tar.gz", "b" * 64]])
                     elif (script, operation) == ("software_controller.py", "identity"):
                         stdout = json.dumps(identity if alter_identity is None else alter_identity(identity))
                     elif script == "release_contract.py":
@@ -273,7 +276,8 @@ class CiLifecycleTests(unittest.TestCase):
             self.archive_calls = archives.call_args_list
             if archive_hit:
                 prepare_cp2k.assert_not_called()
-        return [command for command in commands if command[0] not in ('source_cache.py', 'input_archive_cache.py', 'cp2k_site_spack.py')]
+        return [command for command in commands if command[0] not in (
+            'source_cache.py', 'input_archive_cache.py', 'cp2k_site_spack.py', 'cp2k_spack.py')]
 
     def test_cp2k_shared_provider_skips_spack_allocation_and_keeps_application_and_science(self):
         calls = self.execute(software='cp2k', phase='dependencies', shared_spack=True)

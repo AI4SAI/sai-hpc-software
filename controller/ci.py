@@ -489,8 +489,9 @@ def main():
             stage_archives(python, upload, root, f'{task}/input/qe-dependencies', archives)
         if software == "cp2k":
             import cp2k_spack
+            xs = json.loads(python('cp2k_spack.py', 'xs-updates', cache, upstream, capture_output=True).stdout)
             stage_archives(python, upload, root, f'{task}/input/cp2k-updates',
-                           [(temporary / 'cp2k-updates' / name, digest) for name, digest in cp2k_spack.source_updates()],
+                           [(temporary / 'cp2k-updates' / name, digest) for name, digest in cp2k_spack.source_updates(xs)],
                            prepare=cp2k_spack.cache_source_update)
     relay.set("prepared", True)
     def emit_run_id():

@@ -373,6 +373,35 @@ def run(argv):
 
 
 GRPP_INTEGRATIONS = ("libgrpp_integrals.F", "pseudopotentials/libgrpp_integrals.F")
+GRPP_METHODS = "pseudopotentials/grpp_methods.F"
+
+
+def grpp_status(source, cmake, files):
+    def compiled(language):
+        lists = re.findall(r"^\s*list\s*\(\s*APPEND\s+CP2K_SRCS_" + language + r"\s+([^)]*)\)", cmake, re.M)
+        return {name for values in lists for name in values.split()}
+
+    f, c = compiled("F"), compiled("C")
+    if "grpp/libgrpp.F" in f and "grpp/grpp.c" in c:
+        integrations = f.intersection(GRPP_INTEGRATIONS)
+        if len(integrations) != 1:
+            raise ValueError("expected one compiled libgrpp integration")
+        integration = "src/" + integrations.pop()
+        files[integration] = (source / integration).read_bytes()
+        if not re.search(r"^\s*USE\s+libgrpp\b", files[integration].decode(), re.M | re.I):
+            raise ValueError("libgrpp integration is absent")
+        return "builtin"
+
+    # cp2k/cp2k#7078 removed the unused library, retaining CP2K's own GRPP module.
+    if ("src/CMakeSources.cmake" not in files or GRPP_METHODS not in f or "libint_c_api.c" not in c
+            or re.search(r"libgrpp|\bgrpp/", cmake + files["CMakeLists.txt"].decode(), re.I)
+            or any((source / "src" / name).exists() for name in ("grpp", *GRPP_INTEGRATIONS))):
+        raise ValueError("libgrpp is no longer proven built in")
+    path = "src/" + GRPP_METHODS
+    files[path] = (source / path).read_bytes()
+    if not re.search(rb"^\s*MODULE\s+grpp_methods\b", files[path], re.M | re.I):
+        raise ValueError("missing native GRPP module")
+    return "upstream_removed"
 
 
 def source_changes(prefix, sha, source=Path("/workspace/source")):
@@ -389,22 +418,10 @@ def source_changes(prefix, sha, source=Path("/workspace/source")):
         name = "src/CMakeSources.cmake"
         files[name] = (source / name).read_bytes()
         cmake += "\n" + re.sub(r"(?m)#.*$", "", files[name].decode())
-    for variable, filename in (("CP2K_SRCS_F", "grpp/libgrpp.F"),
-                               ("CP2K_SRCS_C", "grpp/grpp.c")):
-        lists = re.findall(r"\blist\s*\(\s*APPEND\s+" + variable + r"\s+([^)]*)\)", cmake)
-        if not any(filename in values.split() for values in lists):
-            raise ValueError("libgrpp is no longer proven built in")
-        if variable == "CP2K_SRCS_F":
-            integrations = [name for name in GRPP_INTEGRATIONS if any(name in values.split() for values in lists)]
-    if len(integrations) != 1:
-        raise ValueError("expected one compiled libgrpp integration")
-    integration = "src/" + integrations[0]
-    files[integration] = (source / integration).read_bytes()
-    if not re.search(r"^\s*USE\s+libgrpp\b", files[integration].decode(), re.M | re.I):
-        raise ValueError("libgrpp integration is absent")
+    grpp = grpp_status(source, cmake, files)
     if "CP2K_USE_QUIP" in files["CMakeLists.txt"].decode():
         raise ValueError("QUIP support returned upstream; enable and test it")
-    changes = {"source_sha": sha, "libgrpp": "builtin", "quip": "upstream_removed",
+    changes = {"source_sha": sha, "libgrpp": grpp, "quip": "upstream_removed",
                "approved_parity_exceptions": {"quip": "user-approved CP2K 2026 upstream removal"},
                "evidence": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}}
     (Path(prefix) / "share/sai/upstream-feature-changes.json").write_text(json.dumps(changes, sort_keys=True) + "\n")

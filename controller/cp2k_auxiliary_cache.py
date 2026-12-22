@@ -31,7 +31,7 @@ CACHE = Path('/input/auxiliary-cache')
 CONTROL = Path(__file__).resolve().parent
 RECEIPTS = ('libxc-build/environment.sh', 'libxc-build/source-archives.sha256',
             'libxs-build/source-archives.sha256', 'tblite-build/source-archives.sha256')
-SCRIPTS = ('cp2k_auxiliary_cache.py', 'input_archive_cache.py', 'cp2k_build.sh', 'cp2k_libxc.sh',
+SCRIPTS = ('cp2k_auxiliary_cache.py', 'cp2k_spack.py', 'input_archive_cache.py', 'cp2k_build.sh', 'cp2k_libxc.sh',
            'cp2k_libxs.sh', 'cp2k_dependencies.sh', 'cp2k_libxsmmConfig.cmake')
 
 
@@ -59,6 +59,9 @@ def source_contract(source):
                     'stage8/install_tblite.sh', 'stage8/install_dftd4.sh')
     base = source / 'tools/toolchain/scripts'
     files = {name: checksum(base / name) for name in declarations}
+    stream = 'stage4/install_libxstream.sh'
+    if (base / stream).exists():
+        files[stream] = checksum(base / stream)
     for pattern in ('stage4/libxs-*-jit-handle.patch', 'stage8/*gradient-fixes.patch'):
         files.update({str(p.relative_to(base)): checksum(p) for p in base.glob(pattern)})
     wigner = re.search(r'find_package\(wignernj\s[^)]*\)', (source / 'CMakeLists.txt').read_text())

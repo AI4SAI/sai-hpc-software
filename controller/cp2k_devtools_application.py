@@ -189,7 +189,7 @@ def prepare(args):
                          (pins.TBLITE_RELEASE_ARCHIVE, pins.TBLITE_RELEASE_SHA256),
                          (pins.ELPA_ARCHIVE, pins.ELPA_SHA256),
                          (pins.LIBXC_ARCHIVE, pins.LIBXC_SHA256),
-                         (pins.LIBXS_ARCHIVE, pins.LIBXS_SHA256)]:
+                         *pins.xs_updates(project / 'cache/repositories/cp2k', args.sha)]:
         cached = project / 'cache/source-archives' / digest / name
         require(checksum(cached) == digest, 'Source archive changed: ' + name)
         shutil.copyfile(cached, run / 'input/cp2k-updates' / name)

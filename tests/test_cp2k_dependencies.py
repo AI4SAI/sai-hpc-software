@@ -171,6 +171,22 @@ class CP2KDevelopmentBundleTests(unittest.TestCase):
 
 
 class CP2KLibxsSelectionTests(unittest.TestCase):
+    def test_paired_release_requires_unambiguous_pins_and_intact_stream(self):
+        stream = self.toolchain.with_name("install_libxstream.sh")
+        digest = cp2k_spack.XS_PINS["libxstream"]["2.0.0"]
+        stream.write_text(f'libxstream_ver="2.0.0"\nlibxstream_sha256="{digest}"\n')
+        updates = self.root / "updates"
+        updates.mkdir()
+        (updates / "libxstream-2.0.0.tar.gz").write_bytes(b"corrupt")
+        pin = cp2k_spack.XS_PINS["libxs"]["2.0.0"]
+        result = self.run_helper("2.0.0", pin)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("libxstream-2.0.0.tar.gz", result.stdout)
+        for extra in ('libxs_ver="2.0.0"', 'libxs_sha256=$(false)'):
+            result = self.run_helper("2.0.0", pin, extra)
+            self.assertIn("unsupported or missing", result.stderr)
+        self.assertFalse((self.root / "work").exists())
+
     def setUp(self):
         parent = ROOT / ".test-work"
         parent.mkdir(exist_ok=True)
