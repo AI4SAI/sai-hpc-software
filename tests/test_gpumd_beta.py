@@ -14,6 +14,8 @@ import beta_check
 from export_native import MANIFEST_PATH, SquashfsReader
 from sif_runtime import digest
 
+FIXTURE = Path(__file__).resolve().parents[1] / 'docs/evidence/sif-lmod-20261024/raw/4V100/gpumd/nep.txt'
+
 
 @unittest.skipUnless(shutil.which('mksquashfs') and shutil.which('unsquashfs'), 'Squashfs tools required')
 class GpumdBetaModelTests(unittest.TestCase):
@@ -23,16 +25,18 @@ class GpumdBetaModelTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.case = self.root / 'case'
         self.case.mkdir()
-        self.legacy = b'nep4 fixed legacy model\n'
+        self.legacy = FIXTURE.read_bytes()
+        self.expanded = self.legacy.replace(b'cutoff 8 4 73 8\n', b'cutoff 8 4 92 10\n', 1)
+        self.assertNotEqual(self.legacy, self.expanded)
         self.modern = b'nep converted fixed model\n'
         (self.case / 'nep.txt').write_bytes(self.legacy)
         (self.case / 'gold.xyz').write_bytes(b'unchanged energy and forces\n')
 
-    def image(self, modern=True, corrupt=False):
+    def image(self, modern=True, corrupt=False, legacy=None):
         identity = {'install_prefix': '/opt/apps/gpumd/qualified/16V100'}
         prefix = identity['install_prefix'].lstrip('/')
         payload = self.root / 'payload'
-        models = {'nep.txt': self.legacy}
+        models = {'nep.txt': self.legacy if legacy is None else legacy}
         if modern:
             models['nep-modern.txt'] = self.modern
         files = []
@@ -70,6 +74,30 @@ class GpumdBetaModelTests(unittest.TestCase):
         receipt = self.prepare(self.image(modern=False))
         self.assertEqual((self.case / 'nep.txt').read_bytes(), self.legacy)
         self.assertEqual(receipt['legacy_sha256'], receipt['selected_sha256'])
+
+    def test_expanded_model_selects_converted_bytes_and_records_both_hashes(self):
+        receipt = self.prepare(self.image(legacy=self.expanded))
+        self.assertEqual(receipt['fixture_sha256'], hashlib.sha256(self.legacy).hexdigest())
+        self.assertEqual(receipt['legacy_sha256'], hashlib.sha256(self.expanded).hexdigest())
+        self.assertEqual(receipt['selected_sha256'], hashlib.sha256(self.modern).hexdigest())
+        self.assertEqual((self.case / 'nep.txt').read_bytes(), self.modern)
+
+    def test_expanded_legacy_model_is_staged_without_a_converter(self):
+        receipt = self.prepare(self.image(modern=False, legacy=self.expanded))
+        self.assertEqual((self.case / 'nep.txt').read_bytes(), self.expanded)
+        self.assertEqual(receipt['legacy_sha256'], receipt['selected_sha256'])
+
+    def test_modified_weights_cannot_select_an_expanded_converted_model(self):
+        row = self.image(legacy=self.expanded + b'1.0\n')
+        with self.assertRaisesRegex(ValueError, 'accepted legacy model'):
+            self.prepare(row)
+        self.assertEqual((self.case / 'nep.txt').read_bytes(), self.legacy)
+
+    def test_expansion_requires_the_pinned_fixture_before_normalizing_whitespace(self):
+        row = self.image(legacy=self.expanded)
+        (self.case / 'nep.txt').write_bytes(self.legacy.replace(b'cutoff ', b'cutoff  ', 1))
+        with self.assertRaisesRegex(ValueError, 'accepted legacy model'):
+            self.prepare(row)
 
     def test_another_fixture_or_build_cannot_select_converted_model(self):
         row = self.image()
