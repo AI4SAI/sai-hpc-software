@@ -35,9 +35,19 @@ def prepare_gpumd_model(row, case):
     require(len(files) == len(manifest['files']), 'duplicate GPUMD fixture inventory')
     legacy = prefix + '/share/sai/cases/static/nep.txt'
     modern = prefix + '/share/sai/cases/static/nep-modern.txt'
-    original = digest(case / 'nep.txt')
-    require(files[legacy]['kind'] == 'file' and files[legacy]['sha256'] == original,
-            'GPUMD beta fixture differs from the accepted legacy model')
+    model = case / 'nep.txt'
+    data = model.read_bytes()
+    original = hashlib.sha256(data).hexdigest()
+    legacy_sha = files[legacy]['sha256']
+    mismatch = 'GPUMD beta fixture differs from the accepted legacy model'
+    require(files[legacy]['kind'] == 'file', mismatch)
+    if legacy_sha != original:
+        # New images apply the same neighbor allowance before converting the model.
+        from gpumd_science import parity_model
+        reference = read(Path(__file__).with_name('gpumd_reference_cases.json'))['files']['static/nep.txt']
+        require(original == reference['sha256'], mismatch)
+        data = parity_model(data.decode()).encode()
+        require(hashlib.sha256(data).hexdigest() == legacy_sha, mismatch)
     selected = modern if modern in files else legacy
     record = files[selected]
     require(record['kind'] == 'file', 'GPUMD model is not a regular file')
@@ -45,9 +55,10 @@ def prepare_gpumd_model(row, case):
         data = subprocess.check_output(reader.command([selected]), timeout=60)
         require(len(data) == record['size'] and hashlib.sha256(data).hexdigest() == record['sha256'],
                 'GPUMD converted model differs from its image manifest')
-        (case / 'nep.txt').write_bytes(data)
+    if selected == modern or legacy_sha != original:
+        model.write_bytes(data)
     return dict(image_sha256=row['sha256'], source_path=selected,
-                legacy_sha256=original, selected_sha256=record['sha256'])
+                fixture_sha256=original, legacy_sha256=legacy_sha, selected_sha256=record['sha256'])
 
 
 def prepare(software, partition, bundle, output, fixtures):
