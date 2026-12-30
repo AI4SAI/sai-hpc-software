@@ -14,6 +14,7 @@ case "$version:$checksum" in
   7.0.0:e9ae69f8966d8de6b7585abd9fab588794ada1fab8f689337959a35abbf9527d) ;;
   7.1.2:3915fac94416e4c415534223ea492ad2663f928acf27e98662c861b094a6c306) ;;
   7.2.1:fc85672f1bc617152075732e64590fc5120526d726a4aa9b6b8489a341783455) ;;
+  7.2.2:7d9fc75332ffa9684f1fcfcaf2315086d20300fc9de49a86dcc4766dea158d1c) ;;
   *) echo "unsupported or missing CP2K LibXC version/checksum: $version" >&2; exit 1 ;;
 esac
 case "$accel:$gpu_arch" in
