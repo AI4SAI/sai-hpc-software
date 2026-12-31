@@ -7,12 +7,7 @@ work=${3:?ELPA build directory required}
 prefix=${4:?ELPA final dependency prefix required}
 target=${5:?CP2K target required}
 jobs=${BUILD_JOBS:-8}
-toolchain="$source_tree/tools/toolchain/scripts/stage5/install_elpa.sh"
-version=$(sed -nE 's/^elpa_ver="([0-9.]+)"$/\1/p' "$toolchain")
-upstream_sha=$(sed -nE 's/^elpa_sha256="([0-9a-f]{64})"$/\1/p' "$toolchain")
-[[ "$version" == 2026.02.002 && "$upstream_sha" == 02e3c59fec53cd8eb66a4cc15fa4fbf190cf9654227223fb8ad55713e9427932 ]] || {
-  echo "unsupported CP2K toolchain ELPA pin: $version $upstream_sha" >&2; exit 1;
-}
+read -r version upstream_sha _ toolchain < <(python3 "$(dirname "$0")/cp2k_spack.py" pin elpa "$source_tree")
 [[ "$prefix" == "${INSTALL_PREFIX:?}/dependencies/elpa" && "$prefix" == /opt/apps/cp2k/* ]]
 [[ "$work" == /workspace/* && "$jobs" =~ ^[1-9][0-9]*$ ]]
 command -v chrpath >/dev/null
@@ -26,7 +21,7 @@ if grep -qw avx512f /proc/cpuinfo; then avx512=yes; fi
 if [[ "$target" == 16v100-avx2 ]]; then [[ "$avx512" == no ]]; fi
 grep -qw avx2 /proc/cpuinfo
 archive="$archive_dir/elpa-$version.tar.gz"
-patch_file="$source_tree/tools/toolchain/scripts/stage5/elpa-$version-library-only.patch"
+patch_file="$(dirname "$toolchain")/elpa-$version-library-only.patch"
 printf '%s  %s\n' "$upstream_sha" "$archive" | sha256sum --check --status
 [[ ! -e "$work/source" && ! -e "$prefix/lib/libelpa_openmp.so" ]]
 mkdir -p "$work/source" "$work/build" "$prefix/share/sai"
@@ -43,21 +38,27 @@ for candidate in /usr/bin/gawk /usr/bin/mawk /usr/bin/awk; do
   fi
 done
 [[ -x "$work/tools/awk" ]] || { echo "ELPA requires a working awk" >&2; exit 1; }
-sha256sum "$toolchain" "$archive" "$patch_file" > "$prefix/share/sai/source-archives.sha256"
+sha256sum "$toolchain" "$archive" > "$prefix/share/sai/source-archives.sha256"
 tar --no-same-owner --strip-components=1 -xzf "$archive" -C "$work/source"
-patch --batch --forward -l -d "$work/source" -p1 < "$patch_file"
+if [[ -f "$patch_file" ]] || grep -Fq 'library-only.patch' "$toolchain"; then
+  sha256sum "$patch_file" >> "$prefix/share/sai/source-archives.sha256"
+  patch --batch --forward -l -d "$work/source" -p1 < "$patch_file"
+fi
 # Upstream ELPA PR #85: repeated GPU diagonalization otherwise leaks an MPI
 # communicator per call. The 2026.02.002 archive predates this two-line fix.
 python3 - "$work/source/src/GPU/check_for_gpu_template.F90" "$prefix/share/sai" <<'PY'
 from pathlib import Path
-import hashlib, json, sys
+import hashlib, json, re, sys
 path, metadata = Path(sys.argv[1]), Path(sys.argv[2])
 before = path.read_bytes()
 anchor = b'      OBJECT%mpi_setup%nRanks_comm_parent_per_node = int(np_total_per_nodeMPI, kind=ik)\n'
-if before.count(anchor) != 1 or b'call mpi_comm_free(mpi_comm_all_per_nodeMPI, mpierr)' in before:
-    raise ValueError('unexpected ELPA communicator setup; review upstream patch')
-after = before.replace(anchor, anchor + b'\n      call mpi_comm_free(mpi_comm_all_per_nodeMPI, mpierr)\n')
-path.write_bytes(after)
+fix = b'call mpi_comm_free(mpi_comm_all_per_nodeMPI, mpierr)'
+after = before
+if not re.search(rb'^\s*call\s+mpi_comm_free\s*\(\s*mpi_comm_all_per_nodeMPI\s*,', before, re.I | re.M):
+    if before.count(anchor) != 1:
+        raise ValueError('unexpected ELPA communicator setup; review upstream patch')
+    after = before.replace(anchor, anchor + b'\n      ' + fix + b'\n')
+    path.write_bytes(after)
 (metadata / 'mpi-communicator-fix.json').write_text(json.dumps(dict(
     upstream='https://github.com/marekandreas/elpa/pull/85',
     upstream_commit='20be982db53a671b9aac866a726aebe153a766e6',

@@ -239,7 +239,7 @@ class CiLifecycleTests(unittest.TestCase):
                         raise subprocess.CalledProcessError(1, argv)
                     if (script, operation) == ("source_cache.py", "inventory"):
                         stdout = json.dumps({"cache_shas": [upstream]})
-                    elif (script, operation) == ("cp2k_spack.py", "xs-updates"):
+                    elif (script, operation) == ("cp2k_spack.py", "source-updates"):
                         stdout = json.dumps([["libxs-2.0.0.tar.gz", "a" * 64],
                                              ["libxstream-2.0.0.tar.gz", "b" * 64]])
                     elif (script, operation) == ("software_controller.py", "identity"):
@@ -364,7 +364,7 @@ class CiLifecycleTests(unittest.TestCase):
         self.assertTrue(set(updated).isdisjoint(self.uploads))
         submitted = next(index for index, argv in enumerate(self.transport)
                          if argv[0] == "ssh" and "cp2k_dependency_stage.py submit" in argv[-1])
-        for name in ("libwignernj-0.8.0.tar.gz", "tblite-0.6.0.tar.xz"):
+        for name in ("libxs-2.0.0.tar.gz", "libxstream-2.0.0.tar.gz"):
             uploads = [index for index, argv in enumerate(self.transport)
                        if argv[0] == "scp" and argv[-2] == str(self.root / "cp2k-updates" / name)]
             self.assertEqual(len(uploads), 1)

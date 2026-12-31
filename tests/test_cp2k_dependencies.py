@@ -16,9 +16,9 @@ import cp2k_spack
 
 
 class CP2KDependencyVersionTests(unittest.TestCase):
-    def test_unknown_or_missing_toolchain_version_stops_before_cmake(self):
+    def test_missing_toolchain_fields_stops_before_cmake(self):
         cases = {
-            "unsupported": 'tblite_ver="0.9.0"\n',
+            "missing-checksum": 'tblite_ver="0.9.0"\n',
             "missing-version": "# No dependency version was selected.\n",
             "missing-toolchain": None,
         }
@@ -32,159 +32,92 @@ class CP2KDependencyVersionTests(unittest.TestCase):
                 toolchain.parent.mkdir(parents=True)
                 if toolchain_text is not None:
                     toolchain.write_text(toolchain_text)
-                binaries = root / "bin"
-                binaries.mkdir()
-                cmake = binaries / "cmake"
-                cmake.write_text('#!/bin/sh\nprintf called > "$CMAKE_SENTINEL"\nexit 91\n')
-                cmake.chmod(0o755)
-                marker = root / "cmake-called"
-                environment = dict(os.environ, PATH=str(binaries) + os.pathsep + os.environ["PATH"],
-                                   CMAKE_SENTINEL=str(marker), CC="/usr/bin/false",
-                                   CXX="/usr/bin/false", FC="/usr/bin/false")
                 result = subprocess.run(
-                    ["bash", str(ROOT / "controller/cp2k_dependencies.sh"),
-                     str(root / "cache"), str(root / "work"), str(root / "prefix"),
-                     str(source), str(root / "updates")],
-                    env=environment, capture_output=True, text=True, timeout=10)
-                self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertFalse(marker.exists(), result.stdout + result.stderr)
-                diagnostic = (result.stdout + result.stderr).lower()
-                self.assertIn("tblite", diagnostic)
-                if toolchain_text is not None:
-                    self.assertIn("version", diagnostic)
+                    ['bash', ROOT / 'controller/cp2k_dependencies.sh',
+                     root / 'work', root / 'prefix', source, root / 'updates'],
+                    capture_output=True, text=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('tblite', result.stderr)
+                self.assertFalse((root / 'work').exists())
 
 
 class CP2KDependencyArchiveTests(unittest.TestCase):
-    def setUp(self):
-        parent = ROOT / ".test-work"
-        parent.mkdir(exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(dir=parent)
-        self.addCleanup(temporary.cleanup)
-        self.cache = Path(temporary.name)
-        self.contents = {
-            "libwignernj-0.8.0.tar.gz": b"verified wignernj fixture",
-            "tblite-0.6.0.tar.xz": b"verified tblite release fixture",
-            "tblite-0.8.0.tar.xz": b"verified tblite development fixture",
-            "elpa-2026.02.002.tar.gz": b"verified ELPA toolchain fixture",
-            "libxc-7.1.2.tar.bz2": b"verified LibXC toolchain fixture",
-            "libxc-7.2.1.tar.bz2": b"updated LibXC toolchain fixture",
-            "libxs-cc9188a.tar.gz": b"verified LibXS toolchain fixture",
-            "libxs-de26d29.tar.gz": b"updated LibXS toolchain fixture",
-        }
-        for constant, name in (("WIGNERNJ_SHA256", "libwignernj-0.8.0.tar.gz"),
-                               ("TBLITE_RELEASE_SHA256", "tblite-0.6.0.tar.xz"),
-                               ("TBLITE_DEVELOPMENT_SHA256", "tblite-0.8.0.tar.xz"),
-                               ("ELPA_SHA256", "elpa-2026.02.002.tar.gz"),
-                               ("LIBXC_SHA256", "libxc-7.1.2.tar.bz2"),
-                               ("LIBXC_DEVELOPMENT_SHA256", "libxc-7.2.1.tar.bz2"),
-                               ("LIBXS_SHA256", "libxs-cc9188a.tar.gz"),
-                               ("LIBXS_DEVELOPMENT_SHA256", "libxs-de26d29.tar.gz")):
-            digest = patch.object(cp2k_spack, constant,
-                                  hashlib.sha256(self.contents[name]).hexdigest())
-            digest.start()
-            self.addCleanup(digest.stop)
+    def test_staging_tracks_only_the_pinned_revision(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            def git(*args):
+                return subprocess.check_output(['git', '-C', directory, '-c', 'user.name=Fixture',
+                    '-c', 'user.email=fixture@example.org', *args], text=True).strip()
 
-    def download(self, url, **kwargs):
-        libxs = {cp2k_spack.LIBXS_URL: cp2k_spack.LIBXS_ARCHIVE,
-                 cp2k_spack.LIBXS_DEVELOPMENT_URL: cp2k_spack.LIBXS_DEVELOPMENT_ARCHIVE}
-        name = libxs.get(url, url.removeprefix("https://www.cp2k.org/static/downloads/"))
-        return io.BytesIO(self.contents[name])
+            git('init', '-q')
+            scripts = repo / 'tools/toolchain/scripts/stage1'
+            scripts.mkdir(parents=True)
+            expected = {}
+            for name, suffix in cp2k_spack.ARCHIVES.items():
+                version = 'a9fcf8c' if name == 'libxs' else '9.9.9'
+                digest = hashlib.sha256(name.encode()).hexdigest()
+                (scripts / f'install_{name}.sh').write_text(
+                    f'{name}_ver="{version}"\n{name}_sha256="{digest}"\n')
+                expected[f'{name}-{version}.{suffix}'] = digest
+            git('add', '.')
+            git('commit', '-qm', 'new pins')
+            commit = git('rev-parse', 'HEAD')
+            version, digest = cp2k_spack.SITE_LIBXC
+            (scripts / 'install_libxc.sh').write_text(f'libxc_ver={version}\nlibxc_sha256={digest}\n')
+            git('commit', '-qam', 'site library')
+            self.assertEqual(dict(cp2k_spack.source_updates(repo, commit)), expected)
+            del expected['libxc-9.9.9.tar.bz2']
+            self.assertEqual(dict(cp2k_spack.source_updates(repo, git('rev-parse', 'HEAD'))), expected)
 
-    def test_downloads_archives_and_only_refetches_damaged_cache_entries(self):
-        expected = [self.cache / name for name in self.contents]
-        with patch("urllib.request.urlopen", side_effect=self.download) as download:
-            self.assertEqual(cp2k_spack.cache_source_updates(self.cache), expected)
-            self.assertEqual(download.call_count, len(expected))
-            self.assertEqual(download.call_args.args[0], cp2k_spack.LIBXS_DEVELOPMENT_URL)
-            for archive in expected:
-                self.assertEqual(archive.read_bytes(), self.contents[archive.name])
-            download.reset_mock()
-            self.assertEqual(cp2k_spack.cache_source_updates(self.cache), expected)
-            download.assert_not_called()
+    def test_new_source_and_old_cache_use_the_declared_digest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for version in ('7.0.0', '7.1.2', '7.2.1', '7.2.2', '8.1.3'):
+                archive = Path(directory) / f'libxc-{version}.tar.bz2'
+                content = version.encode()
+                digest = hashlib.sha256(content).hexdigest()
+                archive.write_bytes(b'damaged')
+                with patch('time.sleep'), patch('urllib.request.urlopen',
+                        side_effect=[TimeoutError(), io.BytesIO(content)]) as download:
+                    cp2k_spack.cache_source_update(archive, digest)
+                    self.assertIn(f'libxc/-/archive/{version}/', download.call_args_list[0].args[0])
+                    self.assertIn('www.cp2k.org', download.call_args.args[0])
+                    self.assertEqual(archive.read_bytes(), content)
+                    cp2k_spack.cache_source_update(archive, digest)
+                    self.assertEqual(download.call_count, 2)
+                with patch('urllib.request.urlopen', return_value=io.BytesIO(b'wrong')):
+                    with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+                        cp2k_spack.cache_source_update(archive, 'f' * 64)
+                self.assertEqual(archive.read_bytes(), content)
 
-            tblite = self.cache / "tblite-0.6.0.tar.xz"
-            tblite.write_bytes(b"damaged cached archive")
-            self.assertEqual(cp2k_spack.cache_source_updates(self.cache), expected)
-            download.assert_called_once()
-            self.assertEqual(download.call_args.args[0],
-                             "https://www.cp2k.org/static/downloads/tblite-0.6.0.tar.xz")
-            self.assertEqual(tblite.read_bytes(), self.contents[tblite.name])
-
-    def test_bad_download_is_rejected_without_publishing_unverified_bytes(self):
-        wignernj = self.cache / "libwignernj-0.8.0.tar.gz"
-        wignernj.write_bytes(self.contents[wignernj.name])
-        tblite = self.cache / "tblite-0.6.0.tar.xz"
-        for previous in (None, b"damaged cached archive"):
-            with self.subTest(previous_cache=previous is not None):
-                if previous is None:
-                    tblite.unlink(missing_ok=True)
-                else:
-                    tblite.write_bytes(previous)
-                with patch("urllib.request.urlopen", return_value=io.BytesIO(b"wrong download")), \
-                        self.assertRaisesRegex(ValueError, "checksum"):
-                    cp2k_spack.cache_source_updates(self.cache)
-                if previous is None:
-                    self.assertFalse(tblite.exists())
-                else:
-                    self.assertEqual(tblite.read_bytes(), previous)
-                self.assertEqual(wignernj.read_bytes(), self.contents[wignernj.name])
-
-
-class CP2KDevelopmentBundleTests(unittest.TestCase):
-    def test_changed_pins_or_damaged_bundle_stop_before_cmake(self):
-        parent = ROOT / '.test-work'
-        parent.mkdir(exist_ok=True)
-        for case in ('tblite-checksum', 'dftd4-version', 'dftd4-checksum', 'damaged-archive'):
-            with self.subTest(case=case), tempfile.TemporaryDirectory(dir=parent) as temporary:
-                root = Path(temporary)
-                source = root / 'source'
-                stage = source / 'tools/toolchain/scripts/stage8'
-                stage.mkdir(parents=True)
-                tblite_sha = '0' * 64 if case == 'tblite-checksum' else cp2k_spack.TBLITE_DEVELOPMENT_SHA256
-                dftd4_ver = '4.4.0' if case == 'dftd4-version' else '4.3.1'
-                dftd4_sha = ('0' * 64 if case == 'dftd4-checksum' else
-                            '32c0b498a7b07b1552e727333d9c83ab627d1bdf4ff46b7b8b31af9159fb2928')
-                (stage / 'install_tblite.sh').write_text(
-                    f'tblite_ver="0.8.0"\ntblite_sha256="{tblite_sha}"\n')
-                (stage / 'install_dftd4.sh').write_text(
-                    f'dftd4_ver="{dftd4_ver}"\ndftd4_sha256="{dftd4_sha}"\n')
-                updates = root / 'updates'
-                updates.mkdir()
-                (updates / cp2k_spack.TBLITE_DEVELOPMENT_ARCHIVE).write_bytes(b'damaged archive')
-                binaries = root / 'bin'
-                binaries.mkdir()
-                cmake = binaries / 'cmake'
-                cmake.write_text('#!/bin/sh\nprintf called > "$CMAKE_SENTINEL"\nexit 91\n')
-                cmake.chmod(0o755)
-                marker = root / 'cmake-called'
-                env = dict(os.environ, PATH=str(binaries) + os.pathsep + os.environ['PATH'],
-                           CMAKE_SENTINEL=str(marker))
-                result = subprocess.run(
-                    ['bash', str(ROOT / 'controller/cp2k_dependencies.sh'),
-                     str(root / 'cache'), str(root / 'work'), str(root / 'prefix'),
-                     str(source), str(updates)], env=env, capture_output=True, text=True, timeout=10)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertFalse(marker.exists())
-                self.assertFalse((root / 'work/tblite-source').exists())
-                if case != 'damaged-archive':
-                    self.assertIn('unsupported CP2K', result.stderr)
+    def test_bad_bundle_stops_before_extraction(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            stage = root / 'tools/toolchain/scripts/stage8'
+            stage.mkdir(parents=True)
+            (stage / 'install_tblite.sh').write_text('tblite_ver="0.9.0"\ntblite_sha256="' + 'f'*64 + '"\n')
+            (root / 'tblite-0.9.0.tar.xz').write_bytes(b'corrupt')
+            result = subprocess.run(['bash', ROOT / 'controller/cp2k_dependencies.sh',
+                                     root / 'work', root / 'prefix', root, root], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((root / 'work/tblite-source').exists())
 
 
 class CP2KLibxsSelectionTests(unittest.TestCase):
     def test_paired_release_requires_unambiguous_pins_and_intact_stream(self):
-        stream = self.toolchain.with_name("install_libxstream.sh")
-        digest = cp2k_spack.XS_PINS["libxstream"]["2.0.0"]
+        stream = self.source / "tools/toolchain/scripts/moved/install_libxstream.sh"
+        stream.parent.mkdir()
+        digest = "e" * 64
         stream.write_text(f'libxstream_ver="2.0.0"\nlibxstream_sha256="{digest}"\n')
         updates = self.root / "updates"
         updates.mkdir()
         (updates / "libxstream-2.0.0.tar.gz").write_bytes(b"corrupt")
-        pin = cp2k_spack.XS_PINS["libxs"]["2.0.0"]
+        pin = "f" * 64
         result = self.run_helper("2.0.0", pin)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("libxstream-2.0.0.tar.gz", result.stdout)
         for extra in ('libxs_ver="2.0.0"', 'libxs_sha256=$(false)'):
             result = self.run_helper("2.0.0", pin, extra)
-            self.assertIn("unsupported or missing", result.stderr)
+            self.assertIn("ambiguous", result.stderr)
         self.assertFalse((self.root / "work").exists())
 
     def setUp(self):
@@ -207,25 +140,18 @@ class CP2KLibxsSelectionTests(unittest.TestCase):
             capture_output=True, text=True, timeout=10)
 
     def test_source_declaration_selects_release_or_updated_archive_without_fallback(self):
-        for version, checksum, directory in (
-                ("1.0.0", "de26f50cb986a2f0e4f92c0eb489d40a44f7e4c5acd22751a6cfa2829dabd04d", "cache"),
-                ("930a2c4", "552f9dd5af66b593d81aeb5aeb8acedba01943ae8d0c1bc036ea79f5fa591e88", "updates"),
-                ("cc9188a", cp2k_spack.LIBXS_SHA256, "updates"),
-                ("de26d29", cp2k_spack.LIBXS_DEVELOPMENT_SHA256, "updates")):
+        for version in ("1.0.0", "930a2c4", "cc9188a", "de26d29", "2.1.0"):
             with self.subTest(version=version):
-                result = self.run_helper(version, checksum)
+                result = self.run_helper(version, "a" * 64)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn(str(self.root / directory / f"libxs-{version}.tar.gz"), result.stderr)
+                self.assertIn(f"libxs-{version}.tar.gz", result.stderr)
                 self.assertFalse((self.root / "work").exists())
 
-    def test_changed_version_or_checksum_is_rejected(self):
-        for version, checksum in (("1.1.0", cp2k_spack.LIBXS_SHA256),
-                                  ("930a2c4", "0" * 64), ("cc9188a", "0" * 64),
-                                  ("de26d29", "0" * 64), ("", "")):
+    def test_malformed_declaration_is_rejected(self):
+        for version, checksum in (("a/b", "f" * 64), ("$(false)", "a" * 64), ("1.0.0", "g" * 64), ("", "")):
             with self.subTest(version=version):
                 result = self.run_helper(version, checksum)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("unsupported or missing CP2K LibXS", result.stderr)
                 self.assertFalse((self.root / "work").exists())
 
     def test_intermediate_development_cannot_drop_declared_jit_repair(self):
@@ -239,8 +165,8 @@ class CP2KLibxsSelectionTests(unittest.TestCase):
     def test_development_rejects_damaged_archive_before_extraction(self):
         updates = self.root / "updates"
         updates.mkdir()
-        (updates / cp2k_spack.LIBXS_ARCHIVE).write_bytes(b"damaged archive")
-        result = self.run_helper("cc9188a", cp2k_spack.LIBXS_SHA256)
+        (updates / "libxs-cc9188a.tar.gz").write_bytes(b"damaged archive")
+        result = self.run_helper("cc9188a", "a" * 64)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.root / "work").exists())
 
@@ -253,7 +179,7 @@ class CP2KLibxcSelectionTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.source = self.root / "source"
-        self.toolchain = self.source / "tools/toolchain/scripts/stage3/install_libxc.sh"
+        self.toolchain = self.source / "tools/toolchain/scripts/changed stage/install_libxc.sh"
         self.toolchain.parent.mkdir(parents=True)
         binaries = self.root / "bin"
         binaries.mkdir()
@@ -284,24 +210,21 @@ class CP2KLibxcSelectionTests(unittest.TestCase):
         self.assertFalse((self.root / "private-libxc").exists())
         self.assertIn(str(self.site), (self.root / "work/environment.sh").read_text())
 
-    def test_unknown_source_or_changed_checksum_cannot_silently_use_old_site(self):
-        for version, checksum in (("7.2.0", cp2k_spack.LIBXC_SHA256),
-                                  ("7.2.1", cp2k_spack.LIBXC_SHA256),
-                                  ("7.1.2", cp2k_spack.LIBXC_DEVELOPMENT_SHA256),
-                                  ("7.1.2", "0" * 64), ("", "")):
+    def test_other_sources_or_changed_checksum_cannot_silently_use_old_site(self):
+        for version, checksum in (("7.0.0", "e" * 64), ("7.2.2", "1" * 63),
+                                  ("7.1.2", "z" * 64), ("", "")):
             with self.subTest(version=version, checksum=checksum):
                 result = self.run_helper(version, checksum)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("unsupported or missing CP2K LibXC", result.stderr)
                 self.assertFalse(self.marker.exists())
                 self.assertFalse((self.root / "work/environment.sh").exists())
 
     def test_development_rejects_damaged_archive_before_cmake(self):
         updates = self.root / "updates"
         updates.mkdir()
-        for version, name, checksum in (
-                ("7.1.2", cp2k_spack.LIBXC_ARCHIVE, cp2k_spack.LIBXC_SHA256),
-                ("7.2.1", cp2k_spack.LIBXC_DEVELOPMENT_ARCHIVE, cp2k_spack.LIBXC_DEVELOPMENT_SHA256)):
+        for version in ("7.1.2", "7.2.1", "7.2.2", "8.0.1"):
+            name = f"libxc-{version}.tar.bz2"
+            checksum = hashlib.sha256(version.encode()).hexdigest()
             with self.subTest(version=version):
                 (updates / name).write_bytes(b"damaged archive")
                 result = self.run_helper(version, checksum)

@@ -185,11 +185,7 @@ def prepare(args):
         private_scratch(run / name)
     import cp2k_spack as pins
     archives = {}
-    for name, digest in [(pins.WIGNERNJ_ARCHIVE, pins.WIGNERNJ_SHA256),
-                         (pins.TBLITE_RELEASE_ARCHIVE, pins.TBLITE_RELEASE_SHA256),
-                         (pins.ELPA_ARCHIVE, pins.ELPA_SHA256),
-                         (pins.LIBXC_ARCHIVE, pins.LIBXC_SHA256),
-                         *pins.xs_updates(project / 'cache/repositories/cp2k', args.sha)]:
+    for name, digest in pins.source_updates(project / 'cache/repositories/cp2k', args.sha):
         cached = project / 'cache/source-archives' / digest / name
         require(checksum(cached) == digest, 'Source archive changed: ' + name)
         shutil.copyfile(cached, run / 'input/cp2k-updates' / name)

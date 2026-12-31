@@ -110,5 +110,5 @@ class ClosureGates(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch('urllib.request.urlopen') as fetch:
             fetch.return_value.__enter__.return_value.read.return_value = b'wrong source'
             with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
-                cp2k_spack.cache_source_updates(tmp)
-            self.assertFalse((Path(tmp)/cp2k_spack.WIGNERNJ_ARCHIVE).exists())
+                cp2k_spack.cache_source_update(Path(tmp) / 'libwignernj-0.9.0.tar.gz', 'a' * 64)
+            self.assertFalse((Path(tmp) / 'libwignernj-0.9.0.tar.gz').exists())

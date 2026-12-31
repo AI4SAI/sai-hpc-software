@@ -142,7 +142,7 @@ export LD_LIBRARY_PATH="$LIBXC_ROOT/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export PKG_CONFIG_PATH="$LIBXC_ROOT/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 if [[ "$auxiliary_cache" == miss ]]; then
   dependency_started=$(date +%s.%N)
-  bash /control/cp2k_dependencies.sh /input/probe /workspace/tblite-build "$tblite_root" \
+  bash /control/cp2k_dependencies.sh /workspace/tblite-build "$tblite_root" \
     /workspace/source /input/updates
   python3 /control/cp2k_auxiliary_cache.py time tblite "$dependency_started"
 fi
@@ -172,11 +172,12 @@ fi
 prefixes+=("$prefix/dependencies/libxs")
 # Current development requires wignernj; older releases do not. The source
 # archive is fetched and hashed on the runner, never on an offline compute node.
-if grep -Eq 'find_package\(wignernj[[:space:]]' /workspace/source/CMakeLists.txt; then
+read -r version digest _ < <(python3 /control/cp2k_spack.py pin libwignernj /workspace/source)
+if [[ -n "$version" ]]; then
   if [[ "$auxiliary_cache" == miss ]]; then
     dependency_started=$(date +%s.%N)
-    wigner_archive=/input/updates/libwignernj-0.8.0.tar.gz
-    printf '%s  %s\n' 7220cea92652040d6456aba92ff151124d9c69ce8695840490c18dd25a0da80c "$wigner_archive" | sha256sum --check --status
+    wigner_archive="/input/updates/libwignernj-$version.tar.gz"
+    printf '%s  %s\n' "$digest" "$wigner_archive" | sha256sum --check --status
     mkdir -p /workspace/wignernj-source
     tar --no-same-owner --strip-components=1 -xzf "$wigner_archive" -C /workspace/wignernj-source
     cmake -S /workspace/wignernj-source -B /workspace/wignernj-build \
