@@ -12,6 +12,7 @@ import tarfile
 from remote_controller import safe_sha
 from source_cache import checksum
 
+QE_URL = 'https://github.com/QEF/q-e.git'
 REPOSITORIES = {
     'devxlib': 'https://gitlab.com/max-centre/components/devicexlib.git',
     'fox': 'https://github.com/pietrodelugas/fox.git',
@@ -88,6 +89,17 @@ def archive_tree(tree, archive):
                 stream.add(tree / 'external', arcname='external', filter=normalize)
 
 
+def fetch_pinned(repository, url, commit):
+    from source_transport import source_repository
+    commit = safe_sha(commit)
+    repository.mkdir(parents=True)
+    git(repository, 'init', '-q')
+    with source_repository(url, commit, repository / '.git', 'pinned', shallow=True) as cached:
+        git(repository, '-c', 'fetch.fsckObjects=true', 'fetch', '--depth=1', '--no-tags', str(cached), commit)
+    if git(repository, 'rev-parse', 'FETCH_HEAD^{commit}') != commit:
+        raise ValueError('QE source fetch changed the requested commit')
+
+
 def prepare(repository, commit, directory):
     """Keep shallow Git metadata so upstream CMake can validate each gitlink offline."""
     directory = Path(directory)
@@ -99,9 +111,7 @@ def prepare(repository, commit, directory):
     def fetch(item):
         name, row = item
         path = tree / 'external' / name
-        path.mkdir(parents=True)
-        git(path, 'init', '-q')
-        git(path, 'fetch', '--depth=1', '--no-tags', row['url'], row['sha'])
+        fetch_pinned(path, row['url'], row['sha'])
         git(path, 'checkout', '--detach', 'FETCH_HEAD')
         if git(path, 'rev-parse', 'HEAD') != row['sha']:
             raise ValueError('submodule checkout changed')
@@ -124,9 +134,7 @@ def cache_archives(directory, commit):
     directory = Path(directory)
     directory.mkdir(parents=True)
     repository = directory / 'source'
-    repository.mkdir()
-    git(repository, 'init', '-q')
-    git(repository, 'fetch', '--depth=1', '--no-tags', 'https://github.com/QEF/q-e.git', safe_sha(commit))
+    fetch_pinned(repository, QE_URL, commit)
     return prepare(repository, commit, directory / 'dependencies')
 
 

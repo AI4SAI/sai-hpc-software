@@ -70,14 +70,7 @@ class OfflineDependenciesTests(unittest.TestCase):
         self.git(self.parent, 'submodule', 'update', '--depth', '5', '--', 'external/devxlib')
 
     def test_daily_inputs_work_without_hdf5_release_download(self):
-        original_git = dependencies.git
-
-        def local_upstream(repository, *args):
-            args = tuple(self.parent.as_uri() if arg == 'https://github.com/QEF/q-e.git' else arg
-                         for arg in args)
-            return original_git(repository, *args)
-
-        with patch.object(dependencies, 'git', side_effect=local_upstream), \
+        with patch.object(dependencies, 'QE_URL', self.parent.as_uri()), \
                 patch('urllib.request.urlopen', side_effect=ConnectionError('release download unavailable')):
             archives = dependencies.cache_archives(self.root/'daily', self.parent_sha)
         self.assertEqual(len(archives), 2)
@@ -88,6 +81,16 @@ class OfflineDependenciesTests(unittest.TestCase):
         module = self.parent/'external/devxlib'
         self.assertEqual(self.git(module, 'rev-parse', 'HEAD'), self.module_sha)
         self.assertEqual(self.git(module, 'status', '--porcelain'), '')
+
+    def test_cached_main_and_submodule_rebuild_without_network(self):
+        with patch.dict(os.environ, SAI_SOURCE_CACHE=str(self.root / 'cache')), \
+                patch.object(dependencies, 'QE_URL', self.parent.as_uri()):
+            first = dependencies.cache_archives(self.root / 'online', self.parent_sha)
+            self.parent.rename(self.root / 'parent-offline')
+            self.module.rename(self.root / 'module-offline')
+            with patch('source_transport.fetch_source', side_effect=AssertionError('unexpected fetch')):
+                second = dependencies.cache_archives(self.root / 'cached', self.parent_sha)
+            self.assertEqual([digest for _, digest in first], [digest for _, digest in second])
 
     def test_extracted_worktree_must_match_its_pinned_git_objects(self):
         archives = dependencies.prepare(self.parent, self.parent_sha, self.root/'input')
