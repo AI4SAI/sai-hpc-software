@@ -18,6 +18,7 @@ import statistics
 import subprocess
 import sys
 import time
+import tempfile
 
 from export_native import (canonical, inventory, read_installed_manifests, write_manifests)
 from native_module import validate_native_entry
@@ -229,8 +230,9 @@ TRAIN_CONFIG = """type 2 Te Pb
 version 4
 cutoff 8 4
 n_max 6 6
-basis_size {basis_size}
-l_max {l_max}
+basis_size 8 8
+l_max 4 2 0
+seed 20260831
 neuron 30
 population 10
 generation 2
@@ -272,11 +274,29 @@ def gnep_training_fixture(source):
     raise ValueError("missing upstream GNEP training fixture; expected " + " or ".join(paths))
 
 
-def needs_modern_md_model(force_source):
-    # Upstream extracted the NEP dispatch from the old strcmp chain.
-    return bool(re.search(r'\bstrcmp\s*\(\s*potential_name\s*,\s*"nep"\s*\)', force_source)
-                or re.search(r'\bread_nep_model_if_present\s*\(\s*tokens\s*\[\s*1\s*\]\s*,\s*atom\s*\)',
-                             force_source))
+def needs_modern_md_model(source):
+    dispatch = re.compile(r'\b(?:read_nep_model_if_present|NEP_File::(?:is_nep_header|read_model_name))\s*\('
+                          r'|\bstrcmp\s*\(\s*potential_name\s*,\s*"nep"\s*\)')
+    return any(dispatch.search(path.read_text()) for path in (source / 'src/force').rglob('*')
+               if path.suffix in ('.cu', '.cuh', '.cpp', '.h'))
+
+
+def seed_training(source, training):
+    """Have this exact NEP binary write its own restart format and energy references."""
+    training.mkdir()
+    (training / 'train.xyz').write_text(first_frame(source / 'examples/nep_train/train.xyz'))
+    (training / 'nep.in').write_text(TRAIN_CONFIG)
+    with tempfile.TemporaryDirectory() as scratch:
+        work = Path(scratch)
+        shutil.copyfile(training / 'train.xyz', work / 'train.xyz')
+        (work / 'nep.in').write_text(TRAIN_CONFIG.replace('generation 2', 'generation 1'))
+        subprocess.run(['nep'], cwd=work, check=True, timeout=180)
+        if len(numbers(work / 'loss.out')) != 1:
+            raise ValueError('NEP seed generation failed')
+        for name in ('nep.txt', 'nep.restart'):
+            if not (work / name).stat().st_size:
+                raise ValueError('empty NEP seed output: ' + name)
+            shutil.copyfile(work / name, training / name)
 
 
 def parity_model(text):
@@ -323,7 +343,9 @@ def prepare(source, destination):
     # Convert this same fixed potential with
     # the pinned upstream converter inside the build container. Both forms
     # must reproduce the identical recorded energy/force/virial arrays.
-    if (source / "examples/nep_train/nep.txt").read_text().split()[0] == 'nep':
+    training = destination / 'training'
+    seed_training(source, training)
+    if (training / 'nep.txt').read_text().split()[0] == 'nep':
         modern = destination / 'prediction-modern'
         shutil.copytree(prediction, modern, ignore=shutil.ignore_patterns('nep.txt'))
         subprocess.run([sys.executable, str(source / 'potentials/nep/nep_model_converter.py'),
@@ -334,17 +356,9 @@ def prepare(source, destination):
     # The MD reader now also requires the new format. Preserve the legacy
     # potential for the site baseline and convert only the candidate input.
     # Detect the actual dispatch interface, not the advertised version string.
-    if needs_modern_md_model((source / 'src/force/force.cu').read_text()):
+    if needs_modern_md_model(source):
         subprocess.run([sys.executable, str(source / 'potentials/nep/nep_model_converter.py'),
                         str(static / 'nep.txt'), str(static / 'nep-modern.txt')], check=True)
-    training = destination / "training"
-    training.mkdir()
-    for name in ("nep.txt", "nep.restart"):
-        shutil.copyfile(source / "examples/nep_train" / name, training / name)
-    (training / "train.xyz").write_text(first_frame(source / "examples/nep_train/train.xyz"))
-    # The upstream restart has exactly the descriptor dimensions of its
-    # accompanying potential, including optional higher-order invariants.
-    (training / "nep.in").write_text(TRAIN_CONFIG.format(**model_dimensions(training / "nep.txt")))
     gradient = destination / "gnep"
     gradient.mkdir()
     shutil.copyfile(gradient_training, gradient / "train.xyz")
@@ -523,6 +537,7 @@ def portable_check(prefix, destination):
                 'test "$(command -v "$2")" = "$1/bin/$2"; exec "$2"',
                 "bash", str(copied), executable], cwd=working, check=True, timeout=180,
                 stdout=log, stderr=subprocess.STDOUT)
+    check_continuation(copied / "share/sai/cases/training", training)
     energy, force = xyz(case / "dump.xyz")
     gold_e, gold_f = xyz(case / "gold.xyz")
     loss = numbers(training / "loss.out")
@@ -686,7 +701,7 @@ def required_results():
         for name in ("dump.xyz", "run.log", "execution.json", "model.xyz", "reference.json", "frozen_model.pth"):
             files.add(f"deepmd-{mode}/{name}")
     for mode in ("on", "off"):
-        for name in ("loss.out", "nep.txt", "run.log", "execution.json"):
+        for name in ("loss.out", "nep.txt", "nep.restart", "run.log", "execution.json"):
             files.add(f"training-{mode}-candidate/{name}")
     for label, names in {
             "gnep-train-candidate": ("loss.out", "nep.txt", "run.log"),
@@ -749,6 +764,13 @@ def engine_metrics(case, report, mode, *, minimum_seconds=MIN_ENGINE_SECONDS):
     log = (case / "run.log").read_text()
     durations = re.findall(r"Time used for this run = (\S+) second", log)
     speeds = re.findall(r"Speed of this run = (\S+) atom\*step/second", log)
+    # GPUMD's performance table reports engine time separately from total process time.
+    totals = re.findall(r"^Total\s+(\S+)\s+\S+\s+100(?:\.0+)?\s*$", log, re.M)
+    throughput = re.findall(r"^Throughput\s+(\S+)\s+atom\*step/s\s*$", log, re.M)
+    if totals or throughput:
+        if durations or speeds:
+            raise ValueError("ambiguous MD engine timing")
+        durations, speeds = totals, throughput
     if len(durations) != 1 or len(speeds) != 1:
         raise ValueError("missing or ambiguous MD engine timing")
     duration, speed, elapsed = float(durations[0]), float(speeds[0]), record["wall_seconds"]
@@ -771,6 +793,12 @@ def calibrated_steps(pilot_seconds):
     if steps > 1000000:
         raise ValueError("benchmark calibration outside its bounded MD budget")
     return steps
+
+
+def check_continuation(inputs, result):
+    restart = result / 'nep.restart'
+    if not restart.stat().st_size or sha(restart) == sha(inputs / 'nep.restart'):
+        raise ValueError('NEP training did not advance the supplied restart')
 
 
 def recheck_results(task, report):
@@ -878,7 +906,8 @@ def recheck_results(task, report):
     log = (train_on / "run.log").read_text()
     if "Compile specialized NEP training kernels" not in log or "specialization disabled" in log:
         raise ValueError("NEP JIT missing or silently fell back")
-    for case in (train_on, train_off):
+    for mode, case in (('on', train_on), ('off', train_off)):
+        check_continuation(task / f'training-input-{mode}', case)
         if len(numbers(case / "loss.out")) != 2:
             raise ValueError("NEP training did not complete two generations")
     checks["nep-jit-vs-generic-loss"] = compare(numbers(train_on / "loss.out"), numbers(train_off / "loss.out"), 2e-3, "JIT loss")
@@ -1035,6 +1064,7 @@ def run(prefix, task, repeat_source=None):
         with (staged / "nep.in").open("a") as stream:
             stream.write(f"nep_compile {setting}\n")
         result, _ = execute(f"training-{setting}", "nep", staged)
+        check_continuation(staged, result)
         loss = numbers(result / "loss.out")
         if len(loss) < 2 or not (result / "nep.txt").is_file():
             raise ValueError("NEP short training did not produce two generations and a model")

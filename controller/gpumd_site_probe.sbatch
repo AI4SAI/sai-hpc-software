@@ -20,11 +20,12 @@ set -u
 source /opt/sai_config/mps_mapping.d/4V100.bash
 export TMPDIR="$task/runtime" APPTAINER_TMPDIR="$task/runtime" APPTAINER_CACHEDIR="$task/cache"
 unset APPTAINER_BIND APPTAINER_BINDPATH SINGULARITY_BIND SINGULARITY_BINDPATH
-apptainer exec --nv --cleanenv --containall --no-home --no-mount bind-paths,home,cwd,tmp,hostfs --pwd /work \
+export APPTAINERENV_SLURM_JOB_ID="$SLURM_JOB_ID" APPTAINERENV_CUDA_VISIBLE_DEVICES="$CUDA_VISIBLE_DEVICES"
+apptainer exec --nv --cleanenv --no-eval --containall --no-home --no-mount bind-paths,home,cwd,tmp,hostfs --pwd /work \
   --bind /usr:/usr:ro --bind /lib:/lib:ro --bind /lib64:/lib64:ro \
   --bind /opt/devtools:/opt/devtools:ro --bind /opt/apps:/opt/apps:ro \
   --bind /opt/modules:/opt/modules:ro --bind /etc/profile.d/lmod.sh:/etc/profile.d/lmod.sh:ro \
   --bind "$control:/control:ro" --bind "$task/results:/work:rw" --bind "$task/runtime:/runtime:rw" \
-  --env TMPDIR=/runtime --env "SLURM_JOB_ID=$SLURM_JOB_ID" --env "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES" \
+  --env TMPDIR=/runtime \
   /home/stardust/sai-hpc-software/containers/base/minimal-v1.sif /usr/bin/bash -c \
   'driver=${LD_LIBRARY_PATH:-}; source /control/gpumd_environment.sh 4v100-avx512; export LD_LIBRARY_PATH="$driver:$LD_LIBRARY_PATH"; export GPUMD_SRC=/opt/apps/gpumd/GPUMD-5.8/src; export CUDACXX="$CUDA_HOME/bin/nvcc"; python3 /control/gpumd_site_probe.py'
