@@ -19,7 +19,7 @@ ROOT = Path(os.environ.get("SAI_SOFTWARE_ROOT", Path.home() / "sai-hpc-software"
 CONTROL = Path(__file__).resolve().parent
 
 def contract_files(software):
-    common = ["software_controller.py", "remote_controller.py", "source_cache.py", "module_publication.py", "create_rootfs.sh", "environment.sh",
+    common = ["software_controller.py", "remote_controller.py", "sif_runtime.py", "source_cache.py", "module_publication.py", "create_rootfs.sh", "environment.sh",
               "release_contract.py", "resolve_source.py", "delivery_layout.py"]
     if software == "abacus":
         return common + ["container_entry.sh", "abacus_build.sh", "abacus_libxc.sh", "runtime_controller.py",
@@ -42,7 +42,7 @@ def contract_files(software):
         return [name for name in common if name != "environment.sh"] + [
             "qe_environment.sh", "qe_container_entry.sh", "qe_build.sh", "qe_extra_tools.cmake", "qe_dependencies.py", "qe_hdf5.sh", "qe_szipConfig.cmake",
             "qe_site_hdf5.py", "qe_site_hdf5.json", "devtools_install.py",
-            "qe_science.py", "qe_acceptance.py", "qe_fixture.json", "qe", "sif_runtime.py",
+            "qe_science.py", "qe_acceptance.py", "qe_fixture.json", "qe",
             "export_native.py", "native_module.py", "cp2k_image_driver.py", "managed_overlay.py", "cp2k_overlay_sync.py"]
     if software == "gpumd":
         return [name for name in common if name != "environment.sh"] + [

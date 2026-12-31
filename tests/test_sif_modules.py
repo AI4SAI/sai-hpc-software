@@ -164,7 +164,7 @@ proc setenv {name value} {puts "ENV $name=$value"}
             (root / 'share/sai').mkdir(parents=True)
             (root / 'share/sai/runtime-env.sh').write_text('export LD_LIBRARY_PATH=\n')
             snapshot = dict(schema=1, applications={'qe': {'partitions': {'DSPRHBM': dict(
-                identity=dict(software='qe', partition='DSPRHBM', install_prefix=str(root), gpus=0),
+                identity=dict(software='qe', partition='DSPRHBM', install_prefix='/opt/apps/qe/test', gpus=0),
                 image='/images/qe.sif', binds=[])}}})
             environment = dict(SLURM_JOB_PARTITION='DSPRHBM', SLURM_JOB_ID='123', PATH='/usr/bin',
                                TMPDIR=str(runtime.memory_root({'SLURM_JOB_ID': '123'})))
@@ -176,10 +176,62 @@ proc setenv {name value} {puts "ENV $name=$value"}
                                               Path(environment['TMPDIR']) / 'rank0')
                 # Execute the actual generated final shell/ELF chain. The alias
                 # paths intentionally do not exist, as in the first accepted SIFs.
-                result = subprocess.run(argv[argv.index('/usr/bin/bash'):], text=True, capture_output=True, check=True)
+                chain = [value.replace('/opt/apps/qe/test', str(root)) for value in argv[argv.index('/usr/bin/bash'):]]
+                result = subprocess.run(chain, text=True, capture_output=True, check=True)
                 self.assertEqual(result.stdout.splitlines(), [str(root / 'bin' / program), *arguments])
             with self.assertRaisesRegex(ValueError, 'unknown SIF runtime command'):
                 runtime.selection(snapshot, 'qe', 'dist.x', environment)
+
+    def test_rank_profiles_preserve_literal_environment_and_filter_scope(self):
+        with tempfile.TemporaryDirectory() as folder:
+            topo = Path(folder) / 'nccl.xml'
+            topo.touch()
+            values = dict(CUDA_VISIBLE_DEVICES='2,5', NCCL_IB_HCA='=rdma9:1,rdma11:1',
+                          NCCL_TOPO_FILE=str(topo), OMPI_MCA_btl='^openib,tcp',
+                          OMPI_ARGV='options', OMPI_COMMAND='command', CUSOLVERMP_LOG_LEVEL='5',
+                          DP_INPUT='$(false),literal', APPTAINERENV_UNRELATED='outside')
+            for app in ('abacus', 'cp2k', 'qe', 'md', 'lammps', 'gpumd'):
+                with self.subTest(app=app), patch.dict(runtime.os.environ, values, clear=True), \
+                        patch.object(runtime, 'local_ib'), patch.object(runtime.os, 'execvpe') as execute:
+                    runtime.rank_exec(app, ['TMPDIR=/runtime', '--', '--nv', 'image.sif', 'true'])
+                    _, args, child = execute.call_args.args
+                    self.assertEqual(args[:2], ['apptainer', 'exec'])
+                    self.assertEqual('APPTAINERENV_CUSOLVERMP_LOG_LEVEL' in child, app == 'abacus')
+                    if app == 'abacus':
+                        self.assertNotIn('APPTAINERENV_OMPI_ARGV', child)
+                        self.assertNotIn('APPTAINERENV_OMPI_COMMAND', child)
+                    self.assertIn('--no-eval', args)
+                    self.assertNotIn('--env', args)
+                    self.assertEqual(child['APPTAINERENV_CUDA_VISIBLE_DEVICES'], '2,5')
+                    self.assertNotIn('APPTAINERENV_UNRELATED', child)
+                    self.assertEqual('APPTAINERENV_DP_INPUT' in child, app in ('md', 'lammps'))
+                    if app != 'gpumd':
+                        self.assertEqual(child['APPTAINERENV_NCCL_IB_HCA'], values['NCCL_IB_HCA'])
+                        self.assertIn(f'{topo}:/sai-nccl-topology.xml:ro', args)
+                    else:
+                        self.assertNotIn('APPTAINERENV_NCCL_IB_HCA', child)
+
+    def test_rank_selects_active_local_rdma_ports(self):
+        with tempfile.TemporaryDirectory() as folder:
+            devices = Path(folder)
+            for name, state, layer in [('a', 1, 'InfiniBand'), ('b', 4, 'InfiniBand'), ('c', 4, 'Ethernet')]:
+                port = devices / name / 'ports/2'
+                port.mkdir(parents=True)
+                (port / 'state').write_text(f'{state}: state')
+                (port / 'link_layer').write_text(layer)
+            env = dict(UCX_NET_DEVICES='x:1,y:1', NCCL_IB_HCA='=a:2,b:2')
+            runtime.local_ib(env, devices)
+            self.assertEqual(env, dict(UCX_NET_DEVICES='b:2', NCCL_IB_HCA='=b:2'))
+            mixed = dict(env, SLURM_JOB_NUM_NODES='2')
+            runtime.local_ib(mixed, devices)
+            self.assertEqual(mixed['UCX_NET_DEVICES'], 'b:2,c:2')
+            self.assertEqual(mixed['NCCL_IB_HCA'], '=b:2')
+            (devices / 'b/ports/2/state').write_text('1: DOWN')
+            runtime.local_ib(env, devices)
+            self.assertEqual(env, dict(UCX_NET_DEVICES='c:2', NCCL_IB_HCA='=c:2'))
+            filters = dict(UCX_NET_DEVICES='all', NCCL_IB_HCA='^a:2,b:2')
+            runtime.local_ib(filters, devices)
+            self.assertEqual(filters, dict(UCX_NET_DEVICES='all', NCCL_IB_HCA='^a:2,b:2'))
 
     def test_restricted_node_uses_the_apptainer_profile_before_mpi(self):
         environment = dict(SLURM_JOB_ID='123')

@@ -278,7 +278,7 @@ class ContinuationPreflightTests(unittest.TestCase):
         self.write(self.build / 'request.json', fixture.request)
         self.write(self.build / 'results/status.json', self.status)
         self.write(self.control / 'delivery.json', self.delivery)
-        for name in ('lammps_acceptance.py', 'lammps_rank.sh', 'lammps_verify.sbatch', 'remote_controller.py'):
+        for name in ('lammps_acceptance.py', 'lammps_rank.sh', 'lammps_verify.sbatch', 'remote_controller.py', 'sif_runtime.py'):
             shutil.copyfile(REPO / 'controller' / name, self.control / name)
         fixture.stack.enter_context(patch.object(acceptance, 'PACKAGE', self.control))
         fixture.stack.enter_context(patch.dict(os.environ))

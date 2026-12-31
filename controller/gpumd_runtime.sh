@@ -20,16 +20,13 @@ case "$runtime" in "$SAI_SOFTWARE_ROOT/runtime-tests/"*|"$SAI_SOFTWARE_ROOT/runt
 case "$runtime" in *:*|*,*|*$'\n'*) exit 2;; esac
 export APPTAINER_TMPDIR="$runtime" APPTAINER_CACHEDIR="$runtime/cache"
 mkdir -p "$APPTAINER_CACHEDIR"
-args=(apptainer exec --nv --cleanenv --containall --no-home
+rank_env=(python3 -I -B "$launcher_control/sif_runtime.py" --rank-env gpumd TMPDIR=/runtime "OMP_NUM_THREADS=${OMP_NUM_THREADS:-2}")
+args=(--nv --containall --no-home
       --no-mount bind-paths,home,cwd,tmp,hostfs --pwd /work)
 for dependency in /usr /lib /lib64 /opt/devtools; do args+=(--bind "$dependency:$dependency:ro"); done
 site_paths=$(python3 "$launcher_control/remote_controller.py" gpumd)
 while IFS= read -r dependency; do args+=(--bind "$dependency:$dependency:ro"); done <<< "$site_paths"
-args+=(--bind "$work:/work:rw" --bind "$runtime:/runtime:rw" --env TMPDIR=/runtime
-       --env "OMP_NUM_THREADS=${OMP_NUM_THREADS:-2}")
-for key in CUDA_VISIBLE_DEVICES DP_INTRA_OP_PARALLELISM_THREADS DP_INTER_OP_PARALLELISM_THREADS; do
-  if [[ -v "$key" ]]; then args+=(--env "$key=${!key}"); fi
-done
-exec "${args[@]}" "$resolved" /usr/bin/bash --noprofile --norc -c \
+args+=(--bind "$work:/work:rw" --bind "$runtime:/runtime:rw")
+exec "${rank_env[@]}" -- "${args[@]}" "$resolved" /usr/bin/bash --noprofile --norc -c \
   'driver=${LD_LIBRARY_PATH:-}; source "$1"; shift; export LD_LIBRARY_PATH="$driver${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; exec "$@"' \
   bash "$prefix/share/sai/runtime-env.sh" "$prefix/bin/$name" "$@"

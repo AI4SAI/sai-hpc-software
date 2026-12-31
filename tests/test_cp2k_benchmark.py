@@ -392,7 +392,7 @@ class EvidenceTests(unittest.TestCase):
         self.launcher.chmod(0o755)
         shutil.copyfile(ROOT / "controller/cp2k_runtime.sh", self.launcher)
         for name in ("delivery_layout.py", "release_contract.py", "resolve_source.py",
-                     "remote_controller.py", "source_cache.py"):
+                     "remote_controller.py", "source_cache.py", "sif_runtime.py"):
             shutil.copyfile(ROOT / "controller" / name, self.control / name)
         commands = self.root / "commands"
         commands.mkdir()

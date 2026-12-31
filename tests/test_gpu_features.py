@@ -272,7 +272,6 @@ class GpuFeatureTests(unittest.TestCase):
         self.assertIn("CUSOLVERMP_LOG_LEVEL=5", script)
         self.assertNotIn("--network none", script)
         self.assertNotIn("--containall", script)
-        self.assertIn("CUSOLVERMP_*", (ROOT / "controller/abacus_runtime.sh").read_text())
 
 
 if __name__ == "__main__":

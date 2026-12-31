@@ -385,7 +385,7 @@ def main():
     if not continuing:
         ssh(["mkdir", "-p", control, f"{task}/input", f"{task}/results"])
         parent = Path(__file__).resolve().parent
-        common = ["software_controller.py", "remote_controller.py", "source_cache.py", "module_publication.py",
+        common = ["software_controller.py", "remote_controller.py", "sif_runtime.py", "source_cache.py", "module_publication.py",
                   "runtime_controller.py", "create_rootfs.sh", "release_contract.py", "resolve_source.py",
                   "delivery_layout.py", "input_archive_cache.py"]
         recipe = (["container_entry.sh", "environment.sh", "abacus_build.sh", "abacus_libxc.sh",

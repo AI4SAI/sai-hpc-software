@@ -41,26 +41,19 @@ if [[ -n "${SAI_CP2K_TRACE_DIR:-}" ]]; then
     "${CUDA_VISIBLE_DEVICES:-}" "${MPI_HOME:?host MPI module required}" > "$trace/rank-$rank.tsv"
 fi
 
-args=(apptainer exec --cleanenv --no-home --no-mount bind-paths,home,cwd,tmp,hostfs --pwd /work)
+rank_env=(python3 -I -B "$launcher_control/sif_runtime.py" --rank-env cp2k "TMPDIR=$host_tmp" "OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}")
+args=(--no-home --no-mount bind-paths,home,cwd,tmp,hostfs --pwd /work)
 [[ "$gpu" == true ]] && args+=(--nv)
 if [[ -n "${trace:-}" ]]; then
-  args+=(--bind "$trace:/sai-cp2k-trace:rw" --env "SAI_CP2K_TRACE_RANK=$rank"
-         --env "SAI_CP2K_TRACE_GPU=$gpu")
+  args+=(--bind "$trace:/sai-cp2k-trace:rw")
+  rank_env+=("SAI_CP2K_TRACE_RANK=$rank" "SAI_CP2K_TRACE_GPU=$gpu")
 fi
 for path in /usr /lib /lib64 /opt/devtools; do args+=(--bind "$path:$path:ro"); done
 site_paths=$(python3 "$launcher_control/remote_controller.py" cp2k)
 while IFS= read -r path; do [[ -z "$path" ]] || args+=(--bind "$path:$path:ro"); done <<< "$site_paths"
 args+=(--bind "$workdir:/work:rw" --bind "$rank_runtime:/runtime:rw"
-       --bind "$host_tmp:$host_tmp:rw" --env "TMPDIR=$host_tmp"
-       --env "OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}")
-while IFS= read -r name; do
-  case "$name" in
-    SLURM_*|OMPI_*|OPAL_*|PMIX_*|PMI_*|PRTE_*|UCX_*|NCCL_*|CUDA_*|NVIDIA_VISIBLE_DEVICES|FI_*|OMP_*)
-      [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || exit 2
-      args+=(--env "$name=${!name}") ;;
-  esac
-done < <(compgen -e)
-"${args[@]}" "$image" /usr/bin/bash --noprofile --norc -c \
+       --bind "$host_tmp:$host_tmp:rw")
+"${rank_env[@]}" -- "${args[@]}" "$image" /usr/bin/bash --noprofile --norc -c \
   'set -eo pipefail
    driver=${LD_LIBRARY_PATH:-}; source "$1"
    export LD_LIBRARY_PATH="${LD_LIBRARY_PATH}${driver:+:$driver}"

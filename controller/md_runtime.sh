@@ -90,7 +90,8 @@ for path in "$work" "$runtime"; do
 done
 export APPTAINER_TMPDIR="$runtime" APPTAINER_CACHEDIR="$runtime/apptainer-cache"
 mkdir -p "$APPTAINER_CACHEDIR"
-args=(apptainer exec --nv --cleanenv --no-home --no-mount bind-paths,home,cwd,tmp,hostfs --pwd /work)
+rank_env=(python3 -I -B "$control/sif_runtime.py" --rank-env md)
+args=(--nv --no-home --no-mount bind-paths,home,cwd,tmp,hostfs --pwd /work)
 for path in /usr /lib /lib64 /opt/devtools; do args+=(--bind "$path:$path:ro"); done
 site_paths=$(python3 "$control/remote_controller.py" lammps)
 while IFS= read -r path; do args+=(--bind "$path:$path:ro"); done <<< "$site_paths"
@@ -98,15 +99,16 @@ args+=(--bind "$work:/work:rw" --bind "$runtime:$runtime:rw")
 if [[ -n "${SAI_MD_PROFILE_LMP:-}" ]]; then
   # Nsight also writes literal /tmp paths. Back them with this job's home
   # directory; automatic host /tmp mounts remain disabled above.
-  args+=(--bind "$runtime:/tmp:rw" --env TMPDIR=/tmp)
+  args+=(--bind "$runtime:/tmp:rw")
+  container_tmp=/tmp
 else
-  args+=(--env "TMPDIR=$runtime")
+  container_tmp=$runtime
 fi
-args+=(--env "SAI_MD_ALLOCATED_JOB=$SLURM_JOB_ID" --env "SAI_MD_ALLOCATED_NODE=$(hostname)")
+rank_env+=("TMPDIR=$container_tmp" "SAI_MD_ALLOCATED_JOB=$SLURM_JOB_ID" "SAI_MD_ALLOCATED_NODE=$(hostname)")
 if [[ -n "${SAI_MD_PERFORMANCE_CPU:-}" ]]; then
-  args+=(--env "SAI_MD_PERFORMANCE_CPU=$SAI_MD_PERFORMANCE_CPU"
-         --env "SAI_MD_IMAGE=$image" --env "SAI_MD_IMAGE_SHA256=$image_sha256"
-         --env "SAI_MD_TARGET=$target" --env "SAI_MD_IMPLEMENTATION=$implementation")
+  rank_env+=("SAI_MD_PERFORMANCE_CPU=$SAI_MD_PERFORMANCE_CPU"
+             "SAI_MD_IMAGE=$image" "SAI_MD_IMAGE_SHA256=$image_sha256"
+             "SAI_MD_TARGET=$target" "SAI_MD_IMPLEMENTATION=$implementation")
 fi
 if [[ -n "${SAI_MD_TEST_CONTROL:-}" ]]; then
   control=$(realpath -e "$SAI_MD_TEST_CONTROL")
@@ -117,19 +119,11 @@ if [[ "$implementation" == baseline ]]; then
   : "${SAI_MD_TEST_CONTROL:?baseline comparison requires trusted test harness}"
   args+=(--bind /opt/modules:/opt/modules:ro --bind /etc/profile.d/lmod.sh:/etc/profile.d/lmod.sh:ro)
   if [[ -d /etc/lmod ]]; then args+=(--bind /etc/lmod:/etc/lmod:ro); fi
-fi
-while IFS= read -r name; do
-  case "$name" in
-    SLURM_*|OMPI_*|OPAL_*|PMIX_*|PMI_*|PRTE_*|UCX_*|NCCL_*|CUDA_*|FI_*|OMP_*|DP_*|OPENBLAS_NUM_THREADS|MKL_NUM_THREADS|TF_NUM_INTRAOP_THREADS|TF_NUM_INTEROP_THREADS)
-      args+=(--env "$name=${!name}") ;;
-  esac
-done < <(compgen -e)
-if [[ "$implementation" == baseline ]]; then
-  exec "${args[@]}" "$image" /usr/bin/bash --noprofile --norc -c \
+  exec "${rank_env[@]}" -- "${args[@]}" "$image" /usr/bin/bash --noprofile --norc -c \
     'threads=${OMP_NUM_THREADS:-1}; driver=${LD_LIBRARY_PATH:-}; source /control/md_environment.sh "$1"; shift; site=$MD_SYSTEM_DEEPMD/lib/python3.13/site-packages; export OMP_NUM_THREADS="$threads" DP_BACKEND_PLUGIN_PATH="$site/deepmd/lib" LD_LIBRARY_PATH="$driver:$site/tensorflow:$site/torch/lib:$MD_SYSTEM_DEEPMD/lib:$site/deepmd/lib:${LD_LIBRARY_PATH:-}"; unset PYTHONPATH; exec "$@"' \
     bash "$target" "${program_argv[@]}" "$@"
 else
-  exec "${args[@]}" "$image" /usr/bin/bash --noprofile --norc -c \
+  exec "${rank_env[@]}" -- "${args[@]}" "$image" /usr/bin/bash --noprofile --norc -c \
     'driver=${LD_LIBRARY_PATH:-}; source "$1"; shift; export LD_LIBRARY_PATH="$driver${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; exec "$@"' bash \
     "$lammps_prefix/share/sai/runtime-env.sh" "${program_argv[@]}" "$@"
 fi
