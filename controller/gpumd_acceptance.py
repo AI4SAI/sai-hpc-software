@@ -53,10 +53,8 @@ def render_job(request, task):
         argv[argv.index(request["artifact"]):argv.index(request["artifact"])] = ["--bind", f"{previous}:/previous:ro"]
     index = argv.index(request["artifact"])
     argv[index:index] = ["--bind", f"{task / 'results'}:/work:rw", "--bind", f"{task / 'runtime'}:/runtime:rw",
-                        "--env", "TMPDIR=/runtime", "--env", f"SLURM_JOB_ID=${{SLURM_JOB_ID}}",
-                        "--env", "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES}"]
-    command = shlex.join(argv).replace("'SLURM_JOB_ID=${SLURM_JOB_ID}'", '"SLURM_JOB_ID=${SLURM_JOB_ID}"').replace(
-        "'CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES}'", '"CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES}"')
+                        "--no-eval", "--env", "TMPDIR=/runtime"]
+    command = shlex.join(argv)
     lines = ["#!/usr/bin/env bash", f"#SBATCH --job-name=gpumd-science-{request['run_id']}",
         f"#SBATCH --partition={target['partition']}", f"#SBATCH --qos={gpumd_qos(ROOT, request['target'])}",
         "#SBATCH --nodes=1", "#SBATCH --ntasks=1", "#SBATCH --gpus-per-node=1",
@@ -68,6 +66,7 @@ def render_job(request, task):
         f"export TMPDIR={q(str(task / 'runtime'))} APPTAINER_TMPDIR={q(str(task / 'runtime'))}",
         f"export APPTAINER_CACHEDIR={q(str(task / 'cache'))}",
         "unset APPTAINER_BIND APPTAINER_BINDPATH SINGULARITY_BIND SINGULARITY_BINDPATH",
+        'export APPTAINERENV_SLURM_JOB_ID="$SLURM_JOB_ID" APPTAINERENV_CUDA_VISIBLE_DEVICES="$CUDA_VISIBLE_DEVICES"',
         f"nvidia-smi --query-gpu=name,uuid,driver_version --format=csv,noheader > {q(str(task / 'results/gpu-host.txt'))}", command,
         f"mkdir {q(str(task / 'results/launcher'))}",
         f"cp {q(str(task / 'results/science/static-candidate/model.xyz'))} {q(str(task / 'results/science/static-candidate/nep.txt'))} "

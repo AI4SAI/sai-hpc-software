@@ -71,7 +71,8 @@ if [[ -n "${SAI_ABACUS_TRACE_DIR:-}" ]]; then
     > "$trace/rank-$rank.tsv"
 fi
 
-args=(apptainer exec --cleanenv --no-home
+rank_env=(python3 -I -B "$launcher_control/sif_runtime.py" --rank-env abacus "TMPDIR=$host_tmp" "OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}")
+args=(--no-home
       --no-mount bind-paths,home,cwd,tmp,hostfs --pwd /work)
 if [[ "$gpu" == true ]]; then args+=(--nv); fi
 for path in /usr /lib /lib64 /opt/devtools; do args+=(--bind "$path:$path:ro"); done
@@ -82,35 +83,10 @@ while IFS= read -r path; do
   args+=(--bind "$path:$path:ro")
 done <<< "$ml_runtime_roots"
 args+=(--bind "$workdir:/work:rw" --bind "$rank_runtime:/runtime:rw"
-      --bind "$host_tmp:$host_tmp:rw" --env "TMPDIR=$host_tmp"
-      --env "OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}")
-
-if [[ -n "${NCCL_TOPO_FILE:-}" ]]; then
-  [[ -f "$NCCL_TOPO_FILE" && ! -L "$NCCL_TOPO_FILE" ]] || {
-    echo "NCCL_TOPO_FILE is not a regular file" >&2
-    exit 2
-  }
-  args+=(--bind "$NCCL_TOPO_FILE:/runtime/nccl-topology.xml:ro"
-        --env NCCL_TOPO_FILE=/runtime/nccl-topology.xml)
-fi
-
-# Open MPI / PRRTE / PMIx, CUDA and communication settings are established by
-# the host launcher. Pass only those families through cleanenv.
-while IFS= read -r name; do
-  case "$name" in
-    SLURM_*|OMPI_*|OPAL_*|PMIX_*|PMI_*|PRTE_*|UCX_*|NCCL_*|CUSOLVERMP_*|CUDA_*|NVIDIA_VISIBLE_DEVICES|FI_*|OMP_*)
-      [[ "$name" != NCCL_TOPO_FILE ]] || continue
-      # Open MPI uses these two variables for its own argv/command metadata;
-      # they contain commas/newlines and are not valid Apptainer --env maps.
-      [[ "$name" != OMPI_ARGV && "$name" != OMPI_COMMAND ]] || continue
-      [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || exit 2
-      args+=(--env "$name=${!name}")
-      ;;
-  esac
-done < <(compgen -e)
+      --bind "$host_tmp:$host_tmp:rw")
 
 set +e
-"${args[@]}" "$image" /usr/bin/bash --noprofile --norc -c \
+"${rank_env[@]}" -- "${args[@]}" "$image" /usr/bin/bash --noprofile --norc -c \
   'apptainer_driver_path=${LD_LIBRARY_PATH:-}; source "$1"; shift; export LD_LIBRARY_PATH="$apptainer_driver_path${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; exec "$@"' bash \
   "$prefix/share/sai/runtime-env.sh" "$prefix/bin/abacus" "$@"
 status=$?

@@ -385,7 +385,7 @@ def main():
     if not continuing:
         ssh(["mkdir", "-p", control, f"{task}/input", f"{task}/results"])
         parent = Path(__file__).resolve().parent
-        common = ["software_controller.py", "remote_controller.py", "source_cache.py", "module_publication.py",
+        common = ["software_controller.py", "remote_controller.py", "sif_runtime.py", "source_cache.py", "module_publication.py",
                   "runtime_controller.py", "create_rootfs.sh", "release_contract.py", "resolve_source.py",
                   "delivery_layout.py", "input_archive_cache.py"]
         recipe = (["container_entry.sh", "environment.sh", "abacus_build.sh", "abacus_libxc.sh",
@@ -489,9 +489,9 @@ def main():
             stage_archives(python, upload, root, f'{task}/input/qe-dependencies', archives)
         if software == "cp2k":
             import cp2k_spack
-            xs = json.loads(python('cp2k_spack.py', 'xs-updates', cache, upstream, capture_output=True).stdout)
+            updates = json.loads(python('cp2k_spack.py', 'source-updates', cache, upstream, capture_output=True).stdout)
             stage_archives(python, upload, root, f'{task}/input/cp2k-updates',
-                           [(temporary / 'cp2k-updates' / name, digest) for name, digest in cp2k_spack.source_updates(xs)],
+                           [(temporary / 'cp2k-updates' / name, digest) for name, digest in updates],
                            prepare=cp2k_spack.cache_source_update)
     relay.set("prepared", True)
     def emit_run_id():

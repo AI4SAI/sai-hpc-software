@@ -87,12 +87,17 @@ class GpumdContractTests(unittest.TestCase):
             self.assertIn('module load apptainer/1.4.4\n', script)
 
     def test_md_conversion_follows_the_upstream_force_reader(self):
-        for source in ('if (strcmp(potential_name, "nep") == 0) {',
-                       'const auto model = read_nep_model_if_present(tokens[1], atom);'):
-            self.assertTrue(science.needs_modern_md_model(source), source)
-        for source in ('if (strcmp(potential_name, "nep4") == 0) {',
-                       'if (strcmp(potential_name, "nep_ilp") == 0) {', ''):
-            self.assertFalse(science.needs_modern_md_model(source), source)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            force = root / 'src/force'
+            force.mkdir(parents=True)
+            (force / 'force.cu').write_text('if (strcmp(potential_name, "nep4") == 0) {')
+            self.assertFalse(science.needs_modern_md_model(root))
+            for source in ('if (strcmp(potential_name, "nep") == 0) {',
+                           'const auto model = read_nep_model_if_present(tokens[1], atom);',
+                           'if (!NEP_File::is_nep_header(header)) {'):
+                (force / 'single_potential.cu').write_text(source)
+                self.assertTrue(science.needs_modern_md_model(root))
 
     def test_candidate_md_conversion_preserves_legacy_fixture_and_trained_models(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -122,8 +127,6 @@ class GpumdContractTests(unittest.TestCase):
                 fixture.write_bytes(frame)
                 examples = source / 'examples/nep_train'
                 examples.mkdir(parents=True)
-                (examples / 'nep.txt').write_text('nep4 1 Ba\nbasis_size 8 8\nl_max 4\n')
-                (examples / 'nep.restart').write_text('unchanged restart\n')
                 (examples / 'train.xyz').write_bytes(frame)
                 deepmd = source / 'examples/gpumd_dp_pytorch'
                 deepmd.mkdir()
@@ -132,10 +135,19 @@ class GpumdContractTests(unittest.TestCase):
                 force.mkdir(parents=True)
                 (force / 'force.cu').write_text('// legacy NEP reader\n')
                 destination = root / 'cases'
-                science.prepare(source, destination)
+                def train(argv, cwd, **kwargs):
+                    self.assertEqual(argv, ['nep'])
+                    self.assertIn('generation 1\n', (cwd / 'nep.in').read_text())
+                    self.assertIn('seed 20260831', (cwd / 'nep.in').read_text())
+                    self.assertEqual((cwd / 'train.xyz').read_bytes(), frame)
+                    (cwd / 'nep.txt').write_text('nep4 2 Te Pb\n')
+                    (cwd / 'nep.restart').write_text('generated restart\n')
+                    (cwd / 'loss.out').write_text('1 0.01\n')
+                with patch.object(science.subprocess, 'run', side_effect=train):
+                    science.prepare(source, destination)
                 self.assertEqual((destination / 'gnep/train.xyz').read_bytes(), frame)
-                self.assertEqual((destination / 'training/nep.restart').read_bytes(),
-                                 (examples / 'nep.restart').read_bytes())
+                self.assertEqual((destination / 'training/nep.restart').read_text(), 'generated restart\n')
+                self.assertIn('generation 2\n', (destination / 'training/nep.in').read_text())
                 reference = json.loads((ROOT / 'controller/gpumd_reference_cases.json').read_text())
                 for name, record in reference['files'].items():
                     expected = record['text']
@@ -223,7 +235,8 @@ struct DeepPot {
         self.assertIn("#SBATCH --qos=flood-1o2gpu", script)
         self.assertIn("#SBATCH --gpus-per-node=1", script)
         self.assertIn("gpumd_science.py run", script)
-        self.assertIn('"CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES}"', script)
+        self.assertIn('APPTAINERENV_CUDA_VISIBLE_DEVICES="$CUDA_VISIBLE_DEVICES"', script)
+        self.assertIn('--no-eval', script)
         self.assertNotIn("TMPDIR=/tmp", script)
         self.assertIn("/results:/work:rw", script)
         self.assertIn(request["identity"]["install_prefix"], script)
@@ -798,6 +811,7 @@ class GpumdRawEvidenceTests(unittest.TestCase):
             record.update(sequence=sequence, executable_sha256=mode)
             path.write_text(json.dumps(record))
         for mode in ("on", "off"):
+            (self.root / f"training-{mode}-candidate/nep.restart").write_text("advanced restart\n")
             (self.root / f"training-{mode}-candidate/loss.out").write_text("1 0.01\n2 0.02\n")
         (self.root / "training-on-candidate/run.log").write_text("Compile specialized NEP training kernels (sm_70).\n")
         (self.root / "gnep-train-candidate/loss.out").write_text("1 0.01\n2 0.02\n")
@@ -817,6 +831,18 @@ class GpumdRawEvidenceTests(unittest.TestCase):
         (self.root / "plumed-candidate/colvar").write_text("0 1 1\n")
         (self.root / "plumed-candidate/dump.xyz").write_text('2\nenergy=1\nCu 0 0 0 2 0 0\nCu 1 0 0 -2 0 0\n')
         (self.root / "deepmd-input/reference.json").write_text(json.dumps({"energy": 1, "forces": [[0, 0, 0], [0, 0, 0]]}))
+
+    def test_performance_table_excludes_startup_and_checks_work(self):
+        pilot = self.root / 'throughput-pilot-candidate'
+        log = pilot / 'run.log'
+        table = "Total  8.3885e-01  8.3885e-01  100.00\nThroughput 2.3842e+06 atom*step/s\n"
+        log.write_text(table + "Time used = 1.057784 s.\n")
+        metrics = science.engine_metrics(pilot, self.report, 'candidate', minimum_seconds=0)
+        self.assertEqual(metrics['engine_seconds'], 0.83885)
+        for bad in (table + table, table.replace('2.3842', '2.393')):
+            log.write_text(bad)
+            with self.assertRaises(ValueError):
+                science.engine_metrics(pilot, self.report, 'candidate', minimum_seconds=0)
 
     def test_raw_fixture_recomputes_every_scientific_gate(self):
         checks, benchmark = science.recheck_results(self.root, self.report)

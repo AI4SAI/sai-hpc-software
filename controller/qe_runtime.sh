@@ -46,21 +46,14 @@ if [[ -n "${SAI_QE_TRACE_DIR:-}" ]]; then
     "${CUDA_VISIBLE_DEVICES:-}" "${MPI_HOME:?host MPI module required}" > "$trace/rank-$rank.tsv"
 fi
 
-args=(apptainer exec --cleanenv --no-home --no-mount bind-paths,home,cwd,tmp,hostfs --pwd /work)
+rank_env=(python3 -I -B "$launcher_control/sif_runtime.py" --rank-env qe "TMPDIR=$host_tmp" "OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}")
+args=(--no-home --no-mount bind-paths,home,cwd,tmp,hostfs --pwd /work)
 [[ "$gpu" == true ]] && args+=(--nv)
 for path in /usr /lib /lib64 /opt/devtools; do args+=(--bind "$path:$path:ro"); done
 site_paths=$(python3 "$launcher_control/remote_controller.py" qe)
 while IFS= read -r path; do [[ -z "$path" ]] || args+=(--bind "$path:$path:ro"); done <<< "$site_paths"
 args+=(--bind "$workdir:/work:rw" --bind "$rank_runtime:/runtime:rw"
-       --bind "$host_tmp:$host_tmp:rw" --env "TMPDIR=$host_tmp"
-       --env "OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}")
-while IFS= read -r name; do
-  case "$name" in
-    SLURM_*|OMPI_*|OPAL_*|PMIX_*|PMI_*|PRTE_*|UCX_*|NCCL_*|CUDA_*|NVIDIA_VISIBLE_DEVICES|FI_*|OMP_*|NVCOMPILER_*|ACC_*)
-      [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || exit 2
-      args+=(--env "$name=${!name}") ;;
-  esac
-done < <(compgen -e)
-"${args[@]}" "$image" /usr/bin/bash --noprofile --norc -c \
+       --bind "$host_tmp:$host_tmp:rw")
+"${rank_env[@]}" -- "${args[@]}" "$image" /usr/bin/bash --noprofile --norc -c \
   'driver=${LD_LIBRARY_PATH:-}; source "$1"; export LD_LIBRARY_PATH="${LD_LIBRARY_PATH}${driver:+:$driver}"; exec "$2" "${@:3}"' \
   bash "$prefix/share/sai/runtime-env.sh" "$prefix/bin/$program" "$@"

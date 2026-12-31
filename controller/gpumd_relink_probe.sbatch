@@ -28,7 +28,7 @@ export APPTAINERENV_CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:?}"
 unset APPTAINER_BIND APPTAINER_BINDPATH SINGULARITY_BIND SINGULARITY_BINDPATH
 test ! -e "$task/work.ext3"
 cp --reflink=auto --sparse=always "$old" "$task/work.ext3"
-args=(apptainer exec --fakeroot --nv --cleanenv --containall --no-home --no-mount bind-paths,home,cwd,tmp,hostfs --pwd /
+args=(apptainer exec --fakeroot --nv --cleanenv --no-eval --containall --no-home --no-mount bind-paths,home,cwd,tmp,hostfs --pwd /
       --net --network none --overlay "$task/work.ext3"
       --bind /usr:/usr:ro --bind /lib:/lib:ro --bind /lib64:/lib64:ro
       --bind /opt/devtools:/opt/devtools:ro --bind /opt/apps:/opt/apps:ro

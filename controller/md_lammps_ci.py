@@ -79,7 +79,7 @@ def validate_handoff(handoff, source, target):
         raise ValueError('LAMMPS handoff delivery differs from its frozen source/target')
     pins = handoff['controller_files']
     required = {'md_lammps_standalone.py', 'lammps_acceptance.py', 'lammps_rank.sh', 'lammps_verify.sbatch',
-                'runtime-plan.json', 'native-reference.json', 'delivery.json', 'remote_controller.py'}
+                'runtime-plan.json', 'native-reference.json', 'delivery.json', 'remote_controller.py', 'sif_runtime.py'}
     if (not isinstance(pins, dict) or not required.issubset(pins) or
             any(not isinstance(name, str) or Path(name).name != name or
                 not isinstance(sha, str) or not re.fullmatch('[0-9a-f]{64}', sha) for name, sha in pins.items())):
@@ -178,7 +178,7 @@ def inspect_handoff(project, handoff, continuing):
                 request['build_request_sha256'] != acceptance.digest(build / 'request.json') or
                 request['reference_root'] != str(acceptance.REFERENCE_ROOT)):
             raise ValueError('existing science differs from the immutable LAMMPS handoff')
-        for name in ('lammps_acceptance.py', 'lammps_rank.sh', 'lammps_verify.sbatch', 'remote_controller.py'):
+        for name in ('lammps_acceptance.py', 'lammps_rank.sh', 'lammps_verify.sbatch', 'remote_controller.py', 'sif_runtime.py'):
             if request['files'].get('control/' + name) != handoff['controller_files'][name]:
                 raise ValueError('existing LAMMPS science controller changed')
         if read(output / 'job.sbatch') != acceptance.render(output, identity['partition']):
@@ -276,7 +276,7 @@ def main():
     if phase != 'science':
         if not relay.data.get('preparation'):
             files = [p for p in CONTROL.glob('md_*.*') if p.suffix in ('.py', '.sh', '.json')]
-            files += [CONTROL / name for name in ('remote_controller.py', 'source_cache.py', 'source_transport.py', 'relay_checkpoint.py', 'resolve_source.py',
+            files += [CONTROL / name for name in ('remote_controller.py', 'sif_runtime.py', 'source_cache.py', 'source_transport.py', 'relay_checkpoint.py', 'resolve_source.py',
                       'create_rootfs.sh', 'release_contract.py', 'native_module.py', 'export_native.py',
                       'module_publication.py', 'delivery_layout.py', 'cp2k_image_driver.py', 'managed_overlay.py', 'cp2k_overlay_sync.py',
                       'lammps_acceptance.py', 'lammps_rank.sh', 'lammps_verify.sbatch')]

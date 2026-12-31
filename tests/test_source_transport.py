@@ -72,6 +72,24 @@ class TransferTests(unittest.TestCase):
         self.assertTrue(all(call == calls[0] for call in calls))
         self.assertEqual(cache.git(self.store, 'show', self.commit + ':data'), 'verified source')
 
+    def test_http2_cancel_and_early_eof_retry_shallow_pin_over_http11(self):
+        url = 'https://example.org/fox.git'
+        for error in (b'RPC failed; curl 92 HTTP/2 stream 3 CANCEL', b'fatal: early EOF'):
+            calls = []
+            def interrupted(argv, **kwargs):
+                calls.append(argv)
+                if len(calls) == 1:
+                    kwargs['stderr'].write(error)
+                    return subprocess.CompletedProcess(argv, 128)
+                return subprocess.CompletedProcess(argv, 0)
+            transport.fetch_source(self.store, url, self.commit, shallow=True,
+                                   run=interrupted, pause=lambda _: None)
+            self.assertNotIn('http.version=HTTP/1.1', calls[0])
+            self.assertIn('http.version=HTTP/1.1', calls[1])
+            for argv in calls:
+                self.assertIn('--depth=1', argv)
+                self.assertEqual(argv[-1], self.commit + ':refs/cache/' + self.commit)
+
     def test_exhausted_network_failures_and_timeouts_are_recoverable(self):
         for timeout in (False, True):
             calls = []

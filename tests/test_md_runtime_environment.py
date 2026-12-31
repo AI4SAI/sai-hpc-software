@@ -12,15 +12,15 @@ class BaselineEnvironmentTests(unittest.TestCase):
     def test_profile_tmp_is_backed_by_job_storage_and_never_host_tmp(self):
         root = Path(__file__).resolve().parents[1]
         script = (root / 'controller/md_runtime.sh').read_text()
-        start = script.index('args=(apptainer exec')
-        end = script.index('args+=(--env "SAI_MD_ALLOCATED_JOB=')
+        start = script.index('rank_env=(')
+        end = script.index('if [[ -n "${SAI_MD_PERFORMANCE_CPU:-}"', start)
         assembly = script[start:end]
         runtime = '/home/test/project/runtime-tests/one/runtime'
         for profile in ('', '/opt/devtools/nsys'):
-            env = dict(os.environ, control=str(root / 'controller'), runtime=runtime,
+            env = dict(os.environ, control=str(root / 'controller'), runtime=runtime, SLURM_JOB_ID='123',
                        work='/home/test/project/runtime-tests/one/case', SAI_MD_PROFILE_LMP=profile)
             result = subprocess.run(['bash', '-euc', assembly +
-                                     '\npython3 -c "import json,sys; print(json.dumps(sys.argv[1:]))" "${args[@]}"'],
+                                     '\npython3 -c "import json,sys; print(json.dumps(sys.argv[1:]))" "${args[@]}" "${rank_env[@]}"'],
                                     env=env, text=True, capture_output=True, check=True)
             args = json.loads(result.stdout)
             self.assertIn('bind-paths,home,cwd,tmp,hostfs', args)

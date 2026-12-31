@@ -6,16 +6,15 @@ cache=${2:?verified release dependency cache required}
 updates=${3:?verified source updates directory required}
 work=${4:?LibXS build directory required}
 prefix=${5:?private LibXS prefix required}
-toolchain="$cp2k_source/tools/toolchain/scripts/stage4/install_libxs.sh"
 resolver="$(dirname "$0")/cp2k_spack.py"
 stream_archive=
-read -r version checksum < <(python3 "$resolver" xs-pin libxs "$toolchain")
+read -r version checksum _ toolchain < <(python3 "$resolver" pin libxs "$cp2k_source")
 archive="$updates/libxs-$version.tar.gz"
-if [[ $version == 1.0.0 ]]; then
+if [[ ! -f "$archive" && -f "$cache/libxs-$version.tar.gz" ]]; then
   archive="$cache/libxs-$version.tar.gz"
-elif [[ $version == *.* ]]; then
-  stream="$(dirname "$toolchain")/install_libxstream.sh"
-  read -r revision digest < <(python3 "$resolver" xs-pin libxstream "$stream")
+fi
+read -r revision digest _ stream < <(python3 "$resolver" pin libxstream "$cp2k_source")
+if [[ -n "$stream" ]]; then
   stream_archive="$updates/libxstream-$revision.tar.gz"
   printf '%s  %s\n' "$digest" "$stream_archive" | sha256sum --check --quiet
 fi

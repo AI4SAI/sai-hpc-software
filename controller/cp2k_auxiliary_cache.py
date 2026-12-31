@@ -12,7 +12,6 @@ import io
 import json
 import os
 from pathlib import Path, PurePosixPath
-import re
 import shutil
 import stat
 import subprocess
@@ -54,18 +53,15 @@ def write(path, value):
 
 def source_contract(source):
     """Source-only changes in CP2K do not invalidate unchanged library inputs."""
-    source = Path(source)
-    declarations = ('stage3/install_libxc.sh', 'stage4/install_libxs.sh',
-                    'stage8/install_tblite.sh', 'stage8/install_dftd4.sh')
-    base = source / 'tools/toolchain/scripts'
-    files = {name: checksum(base / name) for name in declarations}
-    stream = 'stage4/install_libxstream.sh'
-    if (base / stream).exists():
-        files[stream] = checksum(base / stream)
-    for pattern in ('stage4/libxs-*-jit-handle.patch', 'stage8/*gradient-fixes.patch'):
-        files.update({str(p.relative_to(base)): checksum(p) for p in base.glob(pattern)})
-    wigner = re.search(r'find_package\(wignernj\s[^)]*\)', (source / 'CMakeLists.txt').read_text())
-    return dict(files=files, wignernj=bool(wigner), wignernj_requirement=wigner[0] if wigner else None)
+    from cp2k_spack import installer
+    base = Path(source) / 'tools/toolchain/scripts'
+    paths = list(base.rglob('install_*.sh'))
+    packages = ('libxc', 'libxs', 'tblite', 'dftd4', 'libxstream', 'libwignernj')
+    scripts = {name: installer(name, paths) for name in packages}
+    files = {str(p.relative_to(base)): checksum(p) for p in scripts.values() if p}
+    for pattern in ('libxs-*-jit-handle.patch', '*gradient-fixes.patch'):
+        files.update({str(p.relative_to(base)): checksum(p) for p in base.rglob(pattern)})
+    return dict(files=files, wignernj=scripts['libwignernj'] is not None)
 
 
 def tool_identity(path):
@@ -98,15 +94,13 @@ def contract(source, target, prefix, control=CONTROL):
         tools[name] = tool_identity(shutil.which(name))
     native = subprocess.check_output([GCC_PREFIX + '/bin/gcc', '-march=native', '-mtune=native',
                                       '-Q', '--help=target'], text=True).strip()
-    from cp2k_spack import WIGNERNJ_SHA256
     return dict(schema=SCHEMA, target=target, sources=sources, tools=tools,
                 native_flags=native, flags=os.environ['CP2K_NATIVE_FLAGS'],
                 recipes={name: checksum(control / name) for name in SCRIPTS},
                 provider=installed['shared_provider_sha256'],
                 elpa=read_elpa_provider(prefix, target),
                 dbcsr='d963cac9cb79e04d82bedf0f4febce9cd06470f84c7d5a45f74645d11f8c4875',
-                fypp='ec9d6fd0e54529e7873732be642ea9098e06cc7a1cbe0eb7faee31be6c2267fa',
-                wignernj=WIGNERNJ_SHA256 if sources['wignernj'] else None)
+                fypp='ec9d6fd0e54529e7873732be642ea9098e06cc7a1cbe0eb7faee31be6c2267fa')
 
 
 def relative(name):

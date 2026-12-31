@@ -7,15 +7,7 @@ work=${3:?LibXC build directory required}
 prefix=${4:?private LibXC prefix required}
 accel=${5:?CP2K accelerator required}
 gpu_arch=${6:-}
-toolchain="$cp2k_source/tools/toolchain/scripts/stage3/install_libxc.sh"
-version=$(sed -nE 's/^[[:space:]]*libxc_ver="([0-9]+\.[0-9]+\.[0-9]+)"[[:space:]]*$/\1/p' "$toolchain")
-checksum=$(sed -nE 's/^[[:space:]]*libxc_sha256="([0-9a-f]{64})"[[:space:]]*$/\1/p' "$toolchain")
-case "$version:$checksum" in
-  7.0.0:e9ae69f8966d8de6b7585abd9fab588794ada1fab8f689337959a35abbf9527d) ;;
-  7.1.2:3915fac94416e4c415534223ea492ad2663f928acf27e98662c861b094a6c306) ;;
-  7.2.1:fc85672f1bc617152075732e64590fc5120526d726a4aa9b6b8489a341783455) ;;
-  *) echo "unsupported or missing CP2K LibXC version/checksum: $version" >&2; exit 1 ;;
-esac
+read -r version checksum provider toolchain < <(python3 "$(dirname "$0")/cp2k_spack.py" pin libxc "$cp2k_source")
 case "$accel:$gpu_arch" in
   NONE:|CUDA:70) ;;
   *) echo "unsupported CP2K LibXC accelerator: $accel/$gpu_arch" >&2; exit 1 ;;
@@ -23,7 +15,7 @@ esac
 mkdir -p "$work"
 sha256sum "$toolchain" > "$work/source-archives.sha256"
 
-if [[ "$version" == 7.0.0 ]]; then
+if [[ "$provider" == site ]]; then
   # Preserve the already accepted 2026.2 site-library selection. Its GPU
   # backend predates LibXC's CUDA support and must keep the CPU library.
   selected=${LIBXC_ROOT:?site LibXC prefix required for CP2K 2026.2}

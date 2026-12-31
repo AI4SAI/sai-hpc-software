@@ -177,7 +177,7 @@ def submit(build, reference_file, *, expected_delivery, reference_root=REFERENCE
         target.chmod(0o444)
         pins[name] = checksum
 
-    for name in ('lammps_acceptance.py', 'lammps_rank.sh', 'lammps_verify.sbatch', 'remote_controller.py'):
+    for name in ('lammps_acceptance.py', 'lammps_rank.sh', 'lammps_verify.sbatch', 'remote_controller.py', 'sif_runtime.py'):
         copy(PACKAGE / name, 'control/' + name, digest(PACKAGE / name))
     for name, checksum in reference['tools'].items():
         copy(reference_path(reference_root, name), 'helpers/' + Path(name).name, checksum)

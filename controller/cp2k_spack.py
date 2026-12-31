@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""Describe pins and paths for the future CP2K Spack dependency build.
-
-This module deliberately only describes the dependency resolver.  It does not
-silently turn the existing CP2K toolchain into Spack externals: every external
-path is explicit. This is a preparation manifest, NOT spack.yaml or a concrete
-dependency lockfile. No existing build workflow consumes it yet. Install and
-staging paths are container paths; the host cache holds archives only.
-"""
+"""Resolve source archives from pinned CP2K installers and configure Spack."""
 
 from __future__ import annotations
 
@@ -32,96 +25,93 @@ TARGETS = {
 }
 
 
-# CP2K's required angular-momentum library, pinned by upstream toolchain.
-WIGNERNJ_ARCHIVE = 'libwignernj-0.8.0.tar.gz'
-WIGNERNJ_SHA256 = '7220cea92652040d6456aba92ff151124d9c69ce8695840490c18dd25a0da80c'
-TBLITE_RELEASE_ARCHIVE = 'tblite-0.6.0.tar.xz'
-TBLITE_RELEASE_SHA256 = '372281aedb89234168d00eb691addb303197a9462a9c55d145c835f2cf5e8b42'
-TBLITE_DEVELOPMENT_ARCHIVE = 'tblite-0.8.0.tar.xz'
-TBLITE_DEVELOPMENT_SHA256 = '2d00fd612b3fcbb69365de53577080457ceae221cd151be52e7a9977b4832ad3'
-ELPA_ARCHIVE = 'elpa-2026.02.002.tar.gz'
-ELPA_SHA256 = '02e3c59fec53cd8eb66a4cc15fa4fbf190cf9654227223fb8ad55713e9427932'
-LIBXC_ARCHIVE = 'libxc-7.1.2.tar.bz2'
-LIBXC_SHA256 = '3915fac94416e4c415534223ea492ad2663f928acf27e98662c861b094a6c306'
-LIBXC_DEVELOPMENT_ARCHIVE = 'libxc-7.2.1.tar.bz2'
-LIBXC_DEVELOPMENT_SHA256 = 'fc85672f1bc617152075732e64590fc5120526d726a4aa9b6b8489a341783455'
-LIBXS_ARCHIVE = 'libxs-cc9188a.tar.gz'
-LIBXS_SHA256 = 'df7ce1ea8087663cff31e0ac9d018b8406d4489bd86f2923bf27147de62f33e5'
-LIBXS_URL = 'https://codeload.github.com/hfp/libxs/tar.gz/cc9188a'
-LIBXS_DEVELOPMENT_ARCHIVE = 'libxs-de26d29.tar.gz'
-LIBXS_DEVELOPMENT_SHA256 = 'f5d558a4d490ffa9aad0cb842b1eaedb0801a681b99c953b9aa0c7fd66385f63'
-LIBXS_DEVELOPMENT_URL = 'https://codeload.github.com/hfp/libxs/tar.gz/de26d29'
-
-
-XS_PINS = {
-    'libxs': {
-        '1.0.0': 'de26f50cb986a2f0e4f92c0eb489d40a44f7e4c5acd22751a6cfa2829dabd04d',
-        '930a2c4': '552f9dd5af66b593d81aeb5aeb8acedba01943ae8d0c1bc036ea79f5fa591e88',
-        'cc9188a': LIBXS_SHA256, 'de26d29': LIBXS_DEVELOPMENT_SHA256,
-        '2.0.0': '757009121d657c4db2f990a7daf960a4667766d07cf0935c958eaa470165c281',
-    },
-    'libxstream': {
-        '2.0.0': 'd36897a661b9d164f0d86e7f2cee60401fafe8005715239547505e68cab1e03c',
-    },
+# Read the pinned tree without evaluating shell declarations on the runner.
+ARCHIVES = {
+    'libxc': 'tar.bz2', 'libxs': 'tar.gz', 'libxstream': 'tar.gz',
+    'elpa': 'tar.gz', 'libwignernj': 'tar.gz', 'tblite': 'tar.xz',
 }
+SITE_LIBXC = ('7.0.0', 'e9ae69f8966d8de6b7585abd9fab588794ada1fab8f689337959a35abbf9527d')
 
 
 def toolchain_pin(package, text):
     def literal(field):
-        key = package + '_' + field
-        lines = [line.strip() for line in text.splitlines()
-                 if re.search(r'\b' + key + r'\s*\+?=', line) and not line.lstrip().startswith('#')]
-        match = len(lines) == 1 and re.fullmatch(key + r'="([^"]+)"', lines[0])
-        return match[1] if match else ''
+        key = re.escape(package + '_' + field)
+        lines = [line for line in text.splitlines() if not line.lstrip().startswith('#')
+                 and re.search(r'\b' + key + r'\s*\+?=', line)]
+        match = len(lines) == 1 and re.fullmatch(
+            r'\s*(?:export\s+)?' + key + r"""=(["']?)([A-Za-z0-9][A-Za-z0-9_.+-]*)\1(?:\s+#.*)?\s*""", lines[0])
+        if not match:
+            raise ValueError('missing or ambiguous CP2K declaration: ' + key)
+        return match[2]
 
-    version, digest = literal('ver'), literal('sha256')
-    known = XS_PINS[package].get(version)
-    if (not re.fullmatch(r'[0-9a-f]{64}', digest) or
-            (known != digest if known else not re.fullmatch(r'[2-9][0-9]*\.[0-9]+\.[0-9]+', version))):
-        raise ValueError('unsupported or missing CP2K LibXS declaration for ' + package)
+    version, digest = literal('ver'), literal('sha256').lower()
+    if not re.fullmatch(r'[0-9a-f]{64}', digest):
+        raise ValueError('invalid CP2K SHA-256 for ' + package)
     return version, digest
 
 
-def xs_updates(repository, commit):
+def installer(package, paths):
+    matches = [path for path in paths if Path(path).name == f'install_{package}.sh']
+    if not matches and package in ('libxstream', 'libwignernj'):
+        return None
+    if len(matches) != 1:
+        raise ValueError('expected one CP2K installer for ' + package)
+    return matches[0]
+
+
+def source_updates(repository, commit):
     from source_cache import git, sha
+    sha(commit)
+    paths = git(repository, 'ls-tree', '-r', '--name-only', commit, 'tools/toolchain/scripts').splitlines()
     updates = []
-    for package in XS_PINS:
-        path = 'tools/toolchain/scripts/stage4/install_' + package + '.sh'
-        version, digest = toolchain_pin(package, git(repository, 'show', sha(commit) + ':' + path))
-        if version != '1.0.0':
-            updates.append((f'{package}-{version}.tar.gz', digest))
-        if version in ('1.0.0', '930a2c4', 'cc9188a', 'de26d29'):
-            break  # Pre-7101 builds only consume LibXS.
+    for package, suffix in ARCHIVES.items():
+        script = installer(package, paths)
+        if script is None:
+            continue
+        version, digest = toolchain_pin(package, git(repository, 'show', commit + ':' + script))
+        if package == 'libxc' and (version, digest) == SITE_LIBXC:
+            continue
+        updates.append((f'{package}-{version}.{suffix}', digest))
     return updates
 
 
-def source_updates(xs=None):
-    if xs is None:
-        xs = ((LIBXS_ARCHIVE, LIBXS_SHA256), (LIBXS_DEVELOPMENT_ARCHIVE, LIBXS_DEVELOPMENT_SHA256))
-    return ((WIGNERNJ_ARCHIVE, WIGNERNJ_SHA256),
-            (TBLITE_RELEASE_ARCHIVE, TBLITE_RELEASE_SHA256),
-            (TBLITE_DEVELOPMENT_ARCHIVE, TBLITE_DEVELOPMENT_SHA256),
-            (ELPA_ARCHIVE, ELPA_SHA256), (LIBXC_ARCHIVE, LIBXC_SHA256),
-            (LIBXC_DEVELOPMENT_ARCHIVE, LIBXC_DEVELOPMENT_SHA256), *xs)
+def archive_urls(name):
+    mirror = 'https://www.cp2k.org/static/downloads/' + name
+    if name.startswith('libxc-'):
+        version = name[len('libxc-'):-len('.tar.bz2')]
+        return [f'https://gitlab.com/libxc/libxc/-/archive/{version}/{name}', mirror]
+    if name.startswith(('libxs-', 'libxstream-')):
+        package, version = name.removesuffix('.tar.gz').split('-', 1)
+        return [mirror, f'https://codeload.github.com/hfp/{package}/tar.gz/{version}']
+    return [mirror]
 
 
 def cache_source_update(archive, digest):
-    import hashlib
+    import http.client
+    import tempfile
+    import time
     import urllib.request
+    from source_cache import checksum
     archive.parent.mkdir(parents=True, exist_ok=True)
-    if not archive.is_file() or hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
-        urls = {LIBXS_ARCHIVE: LIBXS_URL, LIBXS_DEVELOPMENT_ARCHIVE: LIBXS_DEVELOPMENT_URL}
-        url = urls.get(archive.name, 'https://www.cp2k.org/static/downloads/' + archive.name)
-        with urllib.request.urlopen(url, timeout=60) as response:
-            data = response.read()
-        if hashlib.sha256(data).hexdigest() != digest:
-            raise ValueError('CP2K source checksum mismatch: ' + archive.name)
-        archive.write_bytes(data)
+    if archive.is_file() and checksum(archive) == digest:
+        return archive
+    urls = archive_urls(archive.name)
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(urls[attempt % len(urls)], timeout=90) as response:
+                data = response.read()
+            break
+        except (OSError, http.client.HTTPException):
+            if attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError('CP2K source checksum mismatch: ' + archive.name)
+    with tempfile.TemporaryDirectory(dir=archive.parent) as directory:
+        staged = Path(directory) / archive.name
+        staged.write_bytes(data)
+        staged.replace(archive)
     return archive
-
-
-def cache_source_updates(destination):
-    return [cache_source_update(Path(destination) / name, digest) for name, digest in source_updates()]
 
 
 def cache_roots(cache: Path, partition: str) -> dict[str, Path]:
@@ -212,12 +202,19 @@ def write_config(output: Path, value: dict) -> None:
 
 
 def main() -> int:
-    if sys.argv[1:2] == ['xs-updates']:
-        print(json.dumps(xs_updates(*sys.argv[2:])))
+    if sys.argv[1:2] == ['source-updates']:
+        print(json.dumps(source_updates(*sys.argv[2:])))
         return 0
-    if sys.argv[1:2] == ['xs-pin']:
-        package, script = sys.argv[2:]
-        print(*toolchain_pin(package, Path(script).read_text()))
+    if sys.argv[1:2] == ['pin']:
+        package, source = sys.argv[2:]
+        base = Path(source) / 'tools/toolchain/scripts'
+        script = installer(package, base.rglob(f'install_{package}.sh'))
+        if script is None:
+            print()  # A successful empty read distinguishes optional absence from an invalid pin.
+        else:
+            pin = toolchain_pin(package, script.read_text())
+            provider = 'site' if package == 'libxc' and pin == SITE_LIBXC else 'private'
+            print(*pin, provider, script)
         return 0
     parser = argparse.ArgumentParser()
     parser.add_argument("partition", choices=sorted(TARGETS))

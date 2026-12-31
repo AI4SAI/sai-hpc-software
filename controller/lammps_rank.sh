@@ -16,27 +16,20 @@ work=$(pwd -P)
 runtime="${TMPDIR:?}/$(hostname -s)"
 mkdir -p "$runtime" "$runtime/cache" "$runtime/cuda"
 export APPTAINER_TMPDIR="$runtime" APPTAINER_CACHEDIR="$runtime/cache"
-args=(apptainer exec --nv --cleanenv --no-home --no-mount bind-paths,home,cwd,tmp,hostfs --pwd /work)
+rank_env=(python3 -I -B "$output/control/sif_runtime.py" --rank-env lammps "TMPDIR=$runtime" "TMP=$runtime" "TEMP=$runtime"
+          "CUDA_CACHE_PATH=$runtime/cuda" "XDG_CACHE_HOME=$runtime/cache"
+          PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
+          "SAI_MD_ALLOCATED_JOB=$SLURM_JOB_ID" "SAI_MD_ALLOCATED_NODE=$(hostname)"
+          "SAI_LMP_PREFIX=$lmp_prefix" "SAI_LMP_IMAGE=$image" "SAI_LMP_PROGRAM=$program")
+args=(--nv --no-home --no-mount bind-paths,home,cwd,tmp,hostfs --pwd /work)
 for path in /usr /lib /lib64 /opt/devtools \
   /opt/apps/conda_env/deepmd-kit-3.2.0 /opt/apps/conda_env/VeloxChem/gpu \
   /opt/apps/plumed/plumed-2.10.1 "$dp_prefix"; do
   args+=(--bind "$path:$path:ro")
 done
 args+=(--bind "$output:/acceptance:ro" --bind "$work:/work:rw"
-       --bind "$TMPDIR:$TMPDIR:rw" --bind "$runtime:/tmp:rw"
-       --env "TMPDIR=$runtime" --env "TMP=$runtime" --env "TEMP=$runtime"
-       --env "CUDA_CACHE_PATH=$runtime/cuda" --env "XDG_CACHE_HOME=$runtime/cache"
-       --env PYTHONDONTWRITEBYTECODE=1 --env PYTHONNOUSERSITE=1
-       --env "SAI_MD_ALLOCATED_JOB=$SLURM_JOB_ID" --env "SAI_MD_ALLOCATED_NODE=$(hostname)"
-       --env "SAI_LMP_PREFIX=$lmp_prefix" --env "SAI_LMP_IMAGE=$image"
-       --env "SAI_LMP_PROGRAM=$program")
-while IFS= read -r name; do
-  case "$name" in
-    SLURM_*|OMPI_*|OPAL_*|PMIX_*|PMI_*|PRTE_*|UCX_*|NCCL_*|CUDA_VISIBLE_DEVICES|FI_*|OMP_*|DP_*|OPENBLAS_NUM_THREADS|MKL_NUM_THREADS|TF_NUM_INTRAOP_THREADS|TF_NUM_INTEROP_THREADS)
-      args+=(--env "$name=${!name}") ;;
-  esac
-done < <(compgen -e)
-exec "${args[@]}" "$image" /usr/bin/bash --noprofile --norc -c '
+       --bind "$TMPDIR:$TMPDIR:rw" --bind "$runtime:/tmp:rw")
+exec "${rank_env[@]}" -- "${args[@]}" "$image" /usr/bin/bash --noprofile --norc -c '
   set -euo pipefail
   driver=${LD_LIBRARY_PATH:-}
   source "$SAI_LMP_PREFIX/share/sai/runtime-env.sh"

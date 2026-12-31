@@ -124,13 +124,14 @@ class AuxiliaryCacheTests(unittest.TestCase):
             p = base / name
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text('version="fixed"\n')
-        (source / 'CMakeLists.txt').write_text('project(CP2K)\nfind_package(wignernj 0.8 REQUIRED)\n')
         before = cache.source_contract(source)
+        self.assertFalse(before['wignernj'])
         (source / 'new-core-code.F').write_text('a new CP2K implementation\n')
-        (source / 'CMakeLists.txt').write_text('# new CP2K commit\nproject(CP2K)\nfind_package(wignernj 0.8 REQUIRED)\n')
         self.assertEqual(before, cache.source_contract(source))
         (base / 'stage4/libxs-1.0.0-jit-handle.patch').write_text('a changed library repair\n')
         self.assertNotEqual(before, cache.source_contract(source))
+        (base / 'stage4/install_libwignernj.sh').write_text('libwignernj_ver="0.9.0"\n')
+        self.assertTrue(cache.source_contract(source)['wignernj'])
 
     def test_cache_publication_requires_accepted_science_and_is_immutable(self):
         self.pack()

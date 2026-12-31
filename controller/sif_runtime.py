@@ -37,6 +37,83 @@ ENV_PREFIXES = ('SLURM_', 'OMPI_', 'OPAL_', 'PMIX_', 'PMI_', 'PRTE_', 'UCX_',
 ENV_NAMES = ('NVIDIA_VISIBLE_DEVICES', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS')
 
 
+def local_ib(environment, devices=Path('/sys/class/infiniband')):
+    """Repair device lists inherited from another host, keeping valid local choices."""
+    if not (environment.get('UCX_NET_DEVICES') or environment.get('NCCL_IB_HCA')):
+        return
+    ib, roce = [], []
+    for port in sorted(devices.glob('*/ports/*')):
+        try:
+            if (port / 'state').read_text().split(':')[0].strip() != '4':
+                continue
+            layer = (port / 'link_layer').read_text().strip()
+            device = f'{port.parent.parent.name}:{port.name}'
+            if layer == 'InfiniBand':
+                ib.append(device)
+            elif layer == 'Ethernet':
+                roce.append(device)
+        except OSError:
+            continue
+    active = ib + roce
+    if not active:
+        return
+    for key in ('UCX_NET_DEVICES', 'NCCL_IB_HCA'):
+        value = environment.get(key, '')
+        # Preserve UCX "all", exclusions, TCP interfaces and NCCL prefix filters.
+        prefix = '=' if key == 'NCCL_IB_HCA' and value.startswith('=') else ''
+        ports = value[len(prefix):].split(',')
+        if not all(re.fullmatch(r'[\w.-]+:\d+', device) for device in ports):
+            continue
+        valid = [device for device in ports if device in active]
+        selected = valid or ib or roce
+        # A peer may have only RoCE. Give UCX the common RDMA fabric as well
+        # as the preferred native IB ports on a heterogeneous allocation.
+        nodes = environment.get('SLURM_JOB_NUM_NODES', environment.get('SLURM_NNODES', '1'))
+        if key == 'UCX_NET_DEVICES' and nodes != '1' and set(selected) == set(ib):
+            selected = selected + roce
+        environment[key] = prefix + ','.join(selected)
+
+
+def apptainer_environment(environment, forwarded):
+    child = {k: v for k, v in environment.items()
+             if not k.startswith(('APPTAINERENV_', 'SINGULARITYENV_'))}
+    local_ib(forwarded)
+    for key, value in forwarded.items():
+        require(re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', key), 'invalid container environment key')
+        child['APPTAINERENV_' + key] = value
+    return child
+
+
+def rank_exec(profile, arguments):
+    """Launch a CI rank with the same literal-value transport as installed SIFs."""
+    common = ('SLURM_', 'OMPI_', 'OPAL_', 'PMIX_', 'PMI_', 'PRTE_', 'UCX_', 'NCCL_', 'FI_', 'OMP_')
+    md = ('OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'TF_NUM_INTRAOP_THREADS', 'TF_NUM_INTEROP_THREADS')
+    prefixes, names = {
+        'abacus': (common + ('CUDA_', 'CUSOLVERMP_'), ('NVIDIA_VISIBLE_DEVICES',)),
+        'qe': (common + ('CUDA_', 'NVCOMPILER_', 'ACC_'), ('NVIDIA_VISIBLE_DEVICES',)),
+        'cp2k': (common + ('CUDA_',), ('NVIDIA_VISIBLE_DEVICES',)),
+        'md': (common + ('CUDA_', 'DP_'), md),
+        'lammps': (common + ('DP_',), md + ('CUDA_VISIBLE_DEVICES',)),
+        'gpumd': ((), ('CUDA_VISIBLE_DEVICES', 'DP_INTRA_OP_PARALLELISM_THREADS',
+                       'DP_INTER_OP_PARALLELISM_THREADS')),
+    }[profile]
+    forwarded = {k: v for k, v in os.environ.items() if k.startswith(prefixes) or k in names}
+    if profile == 'abacus':
+        forwarded.pop('OMPI_ARGV', None)
+        forwarded.pop('OMPI_COMMAND', None)
+    separator = arguments.index('--')
+    forwarded.update(item.split('=', 1) for item in arguments[:separator])
+    command = ['apptainer', 'exec', '--cleanenv', '--no-eval']
+    topology = forwarded.get('NCCL_TOPO_FILE')
+    if topology:
+        path = bind_path(topology)
+        require(path.is_file() and not path.is_symlink(), 'invalid NCCL topology file')
+        forwarded['NCCL_TOPO_FILE'] = '/sai-nccl-topology.xml'
+        command += ['--bind', f'{path}:/sai-nccl-topology.xml:ro']
+    command.extend(arguments[separator + 1:])
+    os.execvpe(command[0], command, apptainer_environment(os.environ, forwarded))
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -360,8 +437,7 @@ def command(manifest, manifest_path, software, program, arguments, environment, 
     # MPI session files and container scratch also live in private tmpfs.
     forwarded.setdefault('OMPI_MCA_shmem_mmap_backing_file_base_dir', '/dev/shm')
     forwarded.setdefault('OMPI_MCA_shmem_mmap_relocate_backing_file', '1')
-    for key, value in forwarded.items():
-        child['APPTAINERENV_' + key] = value
+    child = apptainer_environment(child, forwarded)
     child.update(APPTAINER_TMPDIR=str(scratch), APPTAINER_CACHEDIR=str(scratch / 'cache'),
                  APPTAINER_CONFIGDIR=str(scratch.parent / 'config'))
     execute, payload = 'exec "$@"', [prefix + '/bin/' + executable, *arguments]
@@ -443,6 +519,9 @@ def main(argv=None):
 
 if __name__ == '__main__':
     try:
-        main()
+        if sys.argv[1:2] == ['--rank-env']:
+            rank_exec(sys.argv[2], sys.argv[3:])
+        else:
+            main()
     except (ValueError, KeyError, OSError) as error:
         sys.exit('SIF runtime: ' + str(error))
