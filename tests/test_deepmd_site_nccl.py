@@ -16,7 +16,9 @@ LMOD = os.environ.get("LMOD_CMD") or shutil.which("lmod")
 @unittest.skipUnless(shutil.which("cc") and shutil.which("readelf"), "requires cc and readelf")
 class SiteNcclTest(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
+        # ld.so splits LD_PRELOAD on spaces and colons, even inside a path.
+        # Keep ELF fixtures executable and independent of the runner's TMPDIR.
+        temp = tempfile.TemporaryDirectory(dir=Path.home())
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.base = self.root / "deepmd-kit/3.2.0"
